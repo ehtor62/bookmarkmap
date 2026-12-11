@@ -1,0 +1,509 @@
+//! The bookmark library: keeps the database in step with the sources.
+//!
+//! A scan reads every source and replaces that source's locations in the
+//! database. Bookmarks are merged by their normalized URL, so a link saved in
+//! three folders or two browsers is one bookmark with three locations.
+//! A bookmark that no enabled source contains any more is marked removed
+//! (never deleted, so later milestones can keep its history).
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use rusqlite::{params, Connection, Transaction};
+use serde::Serialize;
+
+use crate::normalize;
+use crate::sources::{self, RawBookmark, HTML_FILE};
+
+#[derive(Debug, thiserror::Error)]
+pub enum LibraryError {
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("{0}")]
+    Read(String),
+}
+
+type Result<T> = std::result::Result<T, LibraryError>;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceInfo {
+    pub id: i64,
+    pub browser: String,
+    pub browser_label: String,
+    pub profile: String,
+    pub path: String,
+    pub is_file_import: bool,
+    pub enabled: bool,
+    pub bookmark_count: i64,
+    pub last_scanned_at: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceReport {
+    pub source_id: i64,
+    /// Bookmarks stored from this source.
+    pub stored: usize,
+    /// Entries ignored because they are not web pages (bookmarklets, ...).
+    pub skipped: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    pub sources: Vec<SourceReport>,
+    /// Bookmarks seen for the first time in this scan.
+    pub new_bookmarks: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkItem {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub host: String,
+    pub added_at: Option<i64>,
+    pub first_seen_at: i64,
+    pub locations: Vec<LocationItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationItem {
+    pub source_id: i64,
+    pub folder_path: String,
+}
+
+/// Adds newly found browser profiles and forgets profiles that no longer exist.
+pub fn discover_sources(conn: &mut Connection, now: i64) -> Result<()> {
+    let found = sources::discover();
+    let tx = conn.transaction()?;
+    for s in &found {
+        tx.execute(
+            "INSERT INTO sources (browser, profile, path) VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET browser = excluded.browser, profile = excluded.profile",
+            params![s.browser, s.profile, s.path.to_string_lossy()],
+        )?;
+    }
+    // A browser profile whose file is gone was deleted or uninstalled.
+    // Imported files are kept even if the file was moved: their bookmarks
+    // are already stored.
+    let gone: Vec<i64> = {
+        let mut stmt = tx.prepare("SELECT id, path FROM sources WHERE browser <> ?1")?;
+        let rows = stmt.query_map([HTML_FILE], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        rows.filter_map(|r| r.ok())
+            .filter(|(_, path)| !Path::new(path).exists())
+            .map(|(id, _)| id)
+            .collect()
+    };
+    for id in gone {
+        tx.execute("DELETE FROM sources WHERE id = ?1", [id])?;
+    }
+    refresh_bookmarks(&tx, now)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Reads every source and brings the database up to date.
+pub fn scan(conn: &mut Connection, now: i64) -> Result<ScanReport> {
+    discover_sources(conn, now)?;
+
+    let all: Vec<(i64, String, String)> = {
+        let mut stmt = conn.prepare("SELECT id, browser, path FROM sources ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+
+    let mut report = ScanReport { sources: Vec::new(), new_bookmarks: 0 };
+    for (id, browser, path) in all {
+        let path = Path::new(&path);
+        let read = if browser == HTML_FILE && !path.exists() {
+            Err("The file no longer exists. The bookmarks imported from it earlier are kept.".to_string())
+        } else {
+            sources::read(&browser, path)
+        };
+        match read {
+            Ok(entries) => {
+                let tx = conn.transaction()?;
+                let stats = store_entries(&tx, id, &entries, now)?;
+                tx.execute(
+                    "UPDATE sources SET last_scanned_at = ?1, last_error = NULL WHERE id = ?2",
+                    params![now, id],
+                )?;
+                tx.commit()?;
+                report.new_bookmarks += stats.added;
+                report.sources.push(SourceReport {
+                    source_id: id,
+                    stored: stats.stored,
+                    skipped: stats.skipped,
+                    error: None,
+                });
+            }
+            Err(message) => {
+                // Keep what we stored last time; just remember the problem.
+                conn.execute(
+                    "UPDATE sources SET last_error = ?1 WHERE id = ?2",
+                    params![message, id],
+                )?;
+                report.sources.push(SourceReport {
+                    source_id: id,
+                    stored: 0,
+                    skipped: 0,
+                    error: Some(message),
+                });
+            }
+        }
+    }
+
+    let tx = conn.transaction()?;
+    refresh_bookmarks(&tx, now)?;
+    tx.commit()?;
+    Ok(report)
+}
+
+/// Imports an exported bookmark file. Importing the same file again updates it.
+pub fn import_file(conn: &mut Connection, path: &Path, now: i64) -> Result<SourceReport> {
+    let entries = sources::read(HTML_FILE, path).map_err(LibraryError::Read)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Bookmark file".into());
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO sources (browser, profile, path, last_scanned_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(path) DO UPDATE SET enabled = 1, last_scanned_at = excluded.last_scanned_at,
+             last_error = NULL",
+        params![HTML_FILE, name, path.to_string_lossy(), now],
+    )?;
+    let id: i64 = tx.query_row(
+        "SELECT id FROM sources WHERE path = ?1",
+        [path.to_string_lossy()],
+        |r| r.get(0),
+    )?;
+    let stats = store_entries(&tx, id, &entries, now)?;
+    refresh_bookmarks(&tx, now)?;
+    tx.commit()?;
+    Ok(SourceReport {
+        source_id: id,
+        stored: stats.stored,
+        skipped: stats.skipped,
+        error: None,
+    })
+}
+
+/// Includes or excludes a source's bookmarks. Nothing is deleted.
+pub fn set_source_enabled(conn: &mut Connection, id: i64, enabled: bool, now: i64) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("UPDATE sources SET enabled = ?1 WHERE id = ?2", params![enabled, id])?;
+    refresh_bookmarks(&tx, now)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Removes an imported file and its bookmarks. Browser profiles can only be
+/// switched off, because the next scan would find them again.
+pub fn remove_file_source(conn: &mut Connection, id: i64, now: i64) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "DELETE FROM sources WHERE id = ?1 AND browser = ?2",
+        params![id, HTML_FILE],
+    )?;
+    refresh_bookmarks(&tx, now)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn list_sources(conn: &Connection) -> Result<Vec<SourceInfo>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.browser, s.profile, s.path, s.enabled, s.last_scanned_at, s.last_error,
+                (SELECT COUNT(*) FROM bookmark_locations l WHERE l.source_id = s.id)
+         FROM sources s
+         ORDER BY s.browser = ?1, s.browser, s.profile",
+    )?;
+    let rows = stmt.query_map([HTML_FILE], |r| {
+        let browser: String = r.get(1)?;
+        Ok(SourceInfo {
+            id: r.get(0)?,
+            browser_label: sources::browser_label(&browser).to_string(),
+            is_file_import: browser == HTML_FILE,
+            browser,
+            profile: r.get(2)?,
+            path: r.get(3)?,
+            enabled: r.get(4)?,
+            last_scanned_at: r.get(5)?,
+            last_error: r.get(6)?,
+            bookmark_count: r.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// All current bookmarks with the places they are stored in.
+pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
+    let mut locations: HashMap<i64, Vec<LocationItem>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT l.bookmark_id, l.source_id, l.folder_path
+             FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
+             WHERE s.enabled = 1
+             ORDER BY l.source_id, l.folder_path",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            locations.entry(r.get(0)?).or_default().push(LocationItem {
+                source_id: r.get(1)?,
+                folder_path: r.get(2)?,
+            });
+        }
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT id, url, COALESCE(title, ''), added_at, first_seen_at
+         FROM bookmarks WHERE removed_at IS NULL",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let id: i64 = r.get(0)?;
+        let url: String = r.get(1)?;
+        Ok(BookmarkItem {
+            id,
+            host: normalize::display_host(&url),
+            url,
+            title: r.get(2)?,
+            added_at: r.get(3)?,
+            first_seen_at: r.get(4)?,
+            locations: Vec::new(),
+        })
+    })?;
+    let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    for item in &mut items {
+        item.locations = locations.remove(&item.id).unwrap_or_default();
+    }
+    Ok(items)
+}
+
+struct StoreStats {
+    stored: usize,
+    skipped: usize,
+    added: usize,
+}
+
+/// Replaces everything stored for one source with `entries`.
+fn store_entries(
+    tx: &Transaction,
+    source_id: i64,
+    entries: &[RawBookmark],
+    now: i64,
+) -> rusqlite::Result<StoreStats> {
+    tx.execute("DELETE FROM bookmark_locations WHERE source_id = ?1", [source_id])?;
+
+    let mut insert_bookmark = tx.prepare_cached(
+        "INSERT INTO bookmarks (url, url_normalized, title, added_at, first_seen_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(url_normalized) DO NOTHING",
+    )?;
+    let mut find_bookmark = tx.prepare_cached("SELECT id FROM bookmarks WHERE url_normalized = ?1")?;
+    let mut insert_location = tx.prepare_cached(
+        "INSERT OR IGNORE INTO bookmark_locations (bookmark_id, source_id, folder_path, title, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+
+    let mut stats = StoreStats { stored: 0, skipped: 0, added: 0 };
+    for entry in entries {
+        let Some(key) = normalize::key(&entry.url) else {
+            stats.skipped += 1;
+            continue;
+        };
+        stats.added += insert_bookmark.execute(params![
+            entry.url.trim(),
+            key,
+            entry.title,
+            entry.added_at,
+            now
+        ])?;
+        let id: i64 = find_bookmark.query_row([&key], |r| r.get(0))?;
+        insert_location.execute(params![id, source_id, entry.folder_path, entry.title, entry.added_at])?;
+        stats.stored += 1;
+    }
+    Ok(stats)
+}
+
+/// Recomputes which bookmarks are current and their date and title, based on
+/// the enabled sources.
+fn refresh_bookmarks(tx: &Transaction, now: i64) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE bookmarks SET removed_at = CASE
+             WHEN EXISTS (SELECT 1 FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
+                          WHERE l.bookmark_id = bookmarks.id AND s.enabled = 1)
+             THEN NULL
+             ELSE COALESCE(removed_at, ?1)
+         END",
+        [now],
+    )?;
+    tx.execute_batch(
+        "UPDATE bookmarks SET
+             added_at = (SELECT MIN(l.added_at) FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
+                         WHERE l.bookmark_id = bookmarks.id AND s.enabled = 1),
+             title = COALESCE(
+                 (SELECT l.title FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
+                  WHERE l.bookmark_id = bookmarks.id AND s.enabled = 1 AND l.title <> ''
+                  ORDER BY l.added_at IS NULL, l.added_at, l.id LIMIT 1),
+                 title)
+         WHERE removed_at IS NULL;",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn bm(url: &str, title: &str, folder: &str, added: Option<i64>) -> RawBookmark {
+        RawBookmark {
+            url: url.into(),
+            title: title.into(),
+            folder_path: folder.into(),
+            added_at: added,
+        }
+    }
+
+    fn setup() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = db::open(&dir.path().join("t.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sources (id, browser, profile, path) VALUES (1, 'edge', 'Default', 'a'), (2, 'chrome', 'Default', 'b');",
+        )
+        .unwrap();
+        (dir, conn)
+    }
+
+    fn store(conn: &mut Connection, source: i64, entries: &[RawBookmark], now: i64) -> StoreStats {
+        let tx = conn.transaction().unwrap();
+        let stats = store_entries(&tx, source, entries, now).unwrap();
+        refresh_bookmarks(&tx, now).unwrap();
+        tx.commit().unwrap();
+        stats
+    }
+
+    #[test]
+    fn merges_duplicates_across_sources() {
+        let (_d, mut conn) = setup();
+        let s1 = store(
+            &mut conn,
+            1,
+            &[
+                bm("https://www.example.com/", "Example", "Bar", Some(2000)),
+                bm("https://example.com", "Example again", "Bar/Old", Some(1000)),
+                bm("javascript:void(0)", "Bookmarklet", "Bar", None),
+            ],
+            10,
+        );
+        assert_eq!((s1.stored, s1.skipped, s1.added), (2, 1, 1));
+
+        let s2 = store(&mut conn, 2, &[bm("http://example.com/", "", "Other", Some(500))], 10);
+        assert_eq!(s2.added, 0);
+
+        let items = list_bookmarks(&conn).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].locations.len(), 3);
+        assert_eq!(items[0].added_at, Some(500), "earliest date wins");
+        assert_eq!(items[0].title, "Example again", "title from the oldest titled copy");
+    }
+
+    #[test]
+    fn deleted_bookmarks_are_marked_removed_and_come_back() {
+        let (_d, mut conn) = setup();
+        store(&mut conn, 1, &[bm("https://a.example/", "A", "", None)], 10);
+        store(&mut conn, 1, &[], 20);
+        assert!(list_bookmarks(&conn).unwrap().is_empty());
+        let removed: Option<i64> = conn
+            .query_row("SELECT removed_at FROM bookmarks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(removed, Some(20));
+
+        store(&mut conn, 1, &[bm("https://a.example/", "A", "", None)], 30);
+        assert_eq!(list_bookmarks(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn disabled_sources_are_hidden_not_deleted() {
+        let (_d, mut conn) = setup();
+        store(&mut conn, 1, &[bm("https://a.example/", "A", "", None)], 10);
+        store(&mut conn, 2, &[bm("https://b.example/", "B", "", None)], 10);
+
+        set_source_enabled(&mut conn, 2, false, 20).unwrap();
+        let items = list_bookmarks(&conn).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].host, "a.example");
+
+        set_source_enabled(&mut conn, 2, true, 30).unwrap();
+        assert_eq!(list_bookmarks(&conn).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn imports_and_removes_html_files() {
+        let (dir, mut conn) = setup();
+        let file = dir.path().join("export.html");
+        std::fs::write(
+            &file,
+            r#"<DL><p><DT><H3>Folder</H3><DL><p><DT><A HREF="https://c.example/">C</A></DL><p></DL>"#,
+        )
+        .unwrap();
+
+        let report = import_file(&mut conn, &file, 10).unwrap();
+        assert_eq!(report.stored, 1);
+        let sources = list_sources(&conn).unwrap();
+        let imported = sources.iter().find(|s| s.is_file_import).unwrap();
+        assert_eq!(imported.profile, "export.html");
+        assert_eq!(imported.bookmark_count, 1);
+
+        remove_file_source(&mut conn, imported.id, 20).unwrap();
+        assert!(list_bookmarks(&conn).unwrap().is_empty());
+    }
+
+    /// Scans the real browsers on this computer into a throwaway database and
+    /// prints counts only (no URLs or titles). Run with:
+    /// `cargo test scan_this_computer -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn scan_this_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+        let started = std::time::Instant::now();
+        let report = scan(&mut conn, 1).unwrap();
+        let took = started.elapsed();
+        for s in list_sources(&conn).unwrap() {
+            let r = report.sources.iter().find(|r| r.source_id == s.id).unwrap();
+            println!(
+                "{:<22} stored {:>6}  skipped {:>4}  {}",
+                s.browser_label,
+                r.stored,
+                r.skipped,
+                r.error.as_deref().unwrap_or("ok")
+            );
+        }
+        let items = list_bookmarks(&conn).unwrap();
+        let multi = items.iter().filter(|b| b.locations.len() > 1).count();
+        let dated = items.iter().filter(|b| b.added_at.is_some()).count();
+        println!(
+            "unique bookmarks {}, in several places {}, with date {}, scan took {:?}",
+            items.len(),
+            multi,
+            dated,
+            took
+        );
+    }
+
+    #[test]
+    fn importing_a_non_bookmark_file_fails_cleanly() {
+        let (dir, mut conn) = setup();
+        let file = dir.path().join("notes.html");
+        std::fs::write(&file, "<html><body>hello</body></html>").unwrap();
+        assert!(matches!(import_file(&mut conn, &file, 10), Err(LibraryError::Read(_))));
+        assert_eq!(list_sources(&conn).unwrap().len(), 2, "no source was added");
+    }
+}

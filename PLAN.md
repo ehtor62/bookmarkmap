@@ -74,7 +74,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 
 ### Phase 1: Windows MVP
 - [x] M0 Project setup: Tauri 2 + React + TypeScript, SQLite, CI build of the Windows installer
-- [ ] M1 Import: Chromium + Firefox readers, HTML import, duplicate merge, simple list view with ages
+- [x] M1 Import: Chromium + Firefox readers, HTML import, duplicate merge, simple list view with ages
 - [ ] M2 Link health: parallel checker, soft-dead detection, shorter-URL rescue, optional archive.org lookup
 - [ ] M3 Understanding: page text extraction, local embedding model (download on first run)
 - [ ] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement

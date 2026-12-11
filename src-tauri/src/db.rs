@@ -53,6 +53,10 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // v2: remember why a source could not be read, to show it to the user.
+    r#"
+    ALTER TABLE sources ADD COLUMN last_error TEXT;
+    "#,
 ];
 
 /// The schema version this build of the app expects.

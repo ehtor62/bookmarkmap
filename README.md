@@ -6,7 +6,7 @@ See [PLAN.md](PLAN.md) for the full design and roadmap.
 
 ## Status
 
-Milestone **M0** (project setup) is done: an empty app window, the local database, and an automated Windows installer build. Bookmark scanning arrives in M1.
+Milestones **M0** (project setup) and **M1** (import) are done. **Scan** reads the bookmarks of every Chromium-based browser (Edge, Chrome, Brave, Opera, Vivaldi, ...) and every Firefox-based browser on this computer, plus exported `.html` bookmark files. Duplicates are merged, and a searchable list shows where each bookmark is saved and how old it is. Link checking arrives in M2.
 
 ## Tech
 
@@ -38,6 +38,12 @@ src/                 UI (React)
 src-tauri/src/       backend (Rust)
   lib.rs             app startup and commands the UI can call
   db.rs              SQLite database and schema migrations
+  library.rs         scanning: keeps the database in step with the sources
+  normalize.rs       URL keys used to merge duplicate bookmarks
+  sources/           finding browser profiles and reading their bookmarks
+    chromium.rs      Edge, Chrome, Brave, Opera, Vivaldi (JSON "Bookmarks" file)
+    firefox.rs       Firefox and forks (places.sqlite)
+    html.rs          exported bookmark files (Netscape HTML format)
 .github/workflows/   CI: tests and installer builds
 PLAN.md              design and roadmap
 ```
