@@ -1,0 +1,172 @@
+//! Local SQLite database.
+//!
+//! All BookmarkMap data lives in one SQLite file in the app's data folder.
+//! The schema is versioned with `PRAGMA user_version`: each entry in
+//! [`MIGRATIONS`] upgrades the schema by one version. Never edit a migration
+//! that has shipped; add a new one instead.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+
+/// Schema migrations, applied in order. Index 0 upgrades version 0 → 1, etc.
+const MIGRATIONS: &[&str] = &[
+    // v1: where bookmarks come from, and the bookmarks themselves.
+    r#"
+    -- A browser profile or imported file that bookmarks are read from.
+    CREATE TABLE sources (
+        id              INTEGER PRIMARY KEY,
+        browser         TEXT    NOT NULL,          -- 'edge', 'chrome', 'firefox', 'html', ...
+        profile         TEXT    NOT NULL,          -- profile name shown to the user
+        path            TEXT    NOT NULL UNIQUE,   -- file the bookmarks are read from
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        last_scanned_at INTEGER                    -- unix ms
+    );
+
+    -- One row per unique link, however many browsers/folders it appears in.
+    CREATE TABLE bookmarks (
+        id             INTEGER PRIMARY KEY,
+        url            TEXT    NOT NULL,           -- URL as first seen
+        url_normalized TEXT    NOT NULL UNIQUE,    -- key used to merge duplicates
+        title          TEXT,
+        added_at       INTEGER,                    -- earliest "date added" in any source, unix ms
+        first_seen_at  INTEGER NOT NULL,           -- when BookmarkMap first found it, unix ms
+        removed_at     INTEGER                     -- set when no source contains it any more
+    );
+
+    -- Every place a bookmark lives: which source, which folder.
+    CREATE TABLE bookmark_locations (
+        id          INTEGER PRIMARY KEY,
+        bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+        source_id   INTEGER NOT NULL REFERENCES sources(id)   ON DELETE CASCADE,
+        folder_path TEXT    NOT NULL,              -- e.g. 'Bookmarks bar/Recipes/Italian'
+        title       TEXT,                          -- title as stored in this source
+        added_at    INTEGER,                       -- unix ms, as stored in this source
+        UNIQUE (bookmark_id, source_id, folder_path)
+    );
+    CREATE INDEX idx_locations_source ON bookmark_locations(source_id);
+
+    -- Simple key/value user settings.
+    CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    "#,
+];
+
+/// The schema version this build of the app expects.
+pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(
+        "the database was created by a newer version of BookmarkMap (schema {found}, this app knows {known})"
+    )]
+    TooNew { found: i64, known: i64 },
+}
+
+/// Shared database handle, stored in Tauri's managed state.
+pub struct Db(pub Mutex<Connection>);
+
+/// Opens (or creates) the database file and brings its schema up to date.
+pub fn open(path: &Path) -> Result<Connection, DbError> {
+    let mut conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> rusqlite::Result<()> {
+    // WAL lets the UI read while a background scan writes.
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(())
+}
+
+/// Applies every migration newer than the database's current version,
+/// each in its own transaction.
+pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+    let current = schema_version(conn)?;
+    if current > SCHEMA_VERSION {
+        return Err(DbError::TooNew {
+            found: current,
+            known: SCHEMA_VERSION,
+        });
+    }
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", index as i64 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+pub fn schema_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+pub fn bookmark_count(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM bookmarks WHERE removed_at IS NULL",
+        [],
+        |row| row.get(0),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_database_reaches_latest_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("test.db")).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(bookmark_count(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn reopening_is_a_no_op() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        drop(open(&path).unwrap());
+        let conn = open(&path).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn newer_database_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+                .unwrap();
+        }
+        assert!(matches!(open(&path), Err(DbError::TooNew { .. })));
+    }
+
+    #[test]
+    fn deleting_a_bookmark_removes_its_locations() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("test.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sources (id, browser, profile, path) VALUES (1, 'edge', 'Default', 'x');
+             INSERT INTO bookmarks (id, url, url_normalized, first_seen_at)
+                 VALUES (1, 'https://a.example/', 'https://a.example/', 0);
+             INSERT INTO bookmark_locations (bookmark_id, source_id, folder_path)
+                 VALUES (1, 1, 'Bookmarks bar');
+             DELETE FROM bookmarks WHERE id = 1;",
+        )
+        .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bookmark_locations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+}
