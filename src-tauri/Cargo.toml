@@ -28,6 +28,8 @@ url = "2.5.9"
 dirs = "7.0.0"
 tempfile = "3.27.0"
 tauri-plugin-dialog = "2.9.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "http2", "charset", "gzip", "brotli", "deflate", "system-proxy"] }
+tokio = { version = "1.54.1", features = ["sync", "time", "macros", "rt-multi-thread", "net", "io-util"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

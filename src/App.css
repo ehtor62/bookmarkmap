@@ -11,6 +11,14 @@
   --danger-bg: #fdecea;
   --info-bg: #e8f0fd;
   --age: #b58a3c;
+  --good: #1d7a46;
+  --good-bg: #e3f4ea;
+  --moved: #2a5db0;
+  --moved-bg: #e5eefc;
+  --warn: #9a5b00;
+  --warn-bg: #fdf0dc;
+  --bad: #b3261e;
+  --bad-bg: #fbe4e2;
 
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 14px;
@@ -33,6 +41,14 @@
     --danger-bg: #3a2222;
     --info-bg: #1f2b40;
     --age: #d6a956;
+    --good: #6fcf97;
+    --good-bg: #1c3527;
+    --moved: #8db4f5;
+    --moved-bg: #1f2c44;
+    --warn: #f2b45c;
+    --warn-bg: #3a2c18;
+    --bad: #f28b82;
+    --bad-bg: #3d2120;
   }
 }
 
@@ -130,6 +146,40 @@ button.secondary {
   background: var(--surface);
 }
 
+button.secondary.compact {
+  width: auto;
+}
+
+/* Link check progress */
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 20px;
+  background: var(--info-bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.progress-text {
+  white-space: nowrap;
+}
+
+.progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
 button.link {
   padding: 0;
   border: none;
@@ -212,6 +262,27 @@ button:disabled {
   margin-top: 12px;
 }
 
+.sidebar h2.section {
+  margin-top: 28px;
+}
+
+.setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+
+.setting input {
+  margin-top: 3px;
+}
+
+.block {
+  display: block;
+  margin-top: 2px;
+}
+
 /* Main area */
 
 .main {
@@ -255,13 +326,13 @@ button:disabled {
   color: var(--muted);
 }
 
-.sort {
+.controls {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.sort select {
+.controls select {
   padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -278,7 +349,7 @@ button:disabled {
 
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 130px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) 120px 110px;
   gap: 16px;
   align-items: center;
   padding: 8px 14px;
@@ -325,6 +396,48 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.host button.link {
+  font-size: 12px;
+}
+
+.cell-health {
+  font-size: 12px;
+}
+
+.health {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.health.good {
+  color: var(--good);
+  background: var(--good-bg);
+}
+
+.health.moved {
+  color: var(--moved);
+  background: var(--moved-bg);
+}
+
+.health.warn {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.health.bad {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+
+.health.neutral {
+  color: var(--muted);
+  background: var(--surface-2);
 }
 
 .cell-place {

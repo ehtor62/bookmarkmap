@@ -2,6 +2,7 @@
 // Field names mirror the Rust structs (camelCase via serde).
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
 
 export interface SourceInfo {
   id: number;
@@ -33,6 +34,18 @@ export interface LocationItem {
   folderPath: string;
 }
 
+export type LinkStatus = "ok" | "redirected" | "soft_dead" | "parked" | "dead" | "unknown";
+
+export interface Health {
+  status: LinkStatus;
+  httpStatus: number | null;
+  finalUrl: string | null;
+  reason: string | null;
+  rescuedUrl: string | null;
+  archiveUrl: string | null;
+  checkedAt: number;
+}
+
 export interface BookmarkItem {
   id: number;
   url: string;
@@ -41,6 +54,36 @@ export interface BookmarkItem {
   addedAt: number | null;
   firstSeenAt: number;
   locations: LocationItem[];
+  health: Health | null;
+}
+
+export interface Settings {
+  archiveLookup: boolean;
+}
+
+export interface CheckTally {
+  done: number;
+  total: number;
+  ok: number;
+  redirected: number;
+  gone: number;
+  dead: number;
+  unknown: number;
+  rescued: number;
+}
+
+export interface CheckFinished {
+  tally: CheckTally;
+  cancelled: boolean;
+  error: string | null;
+}
+
+export function onCheckProgress(handler: (t: CheckTally) => void): Promise<UnlistenFn> {
+  return listen<CheckTally>("link-check-progress", (e) => handler(e.payload));
+}
+
+export function onCheckFinished(handler: (f: CheckFinished) => void): Promise<UnlistenFn> {
+  return listen<CheckFinished>("link-check-finished", (e) => handler(e.payload));
 }
 
 export const api = {
@@ -51,4 +94,10 @@ export const api = {
     invoke<void>("set_source_enabled", { id, enabled }),
   removeFileSource: (id: number) => invoke<void>("remove_file_source", { id }),
   listBookmarks: () => invoke<BookmarkItem[]>("list_bookmarks"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  setArchiveLookup: (enabled: boolean) => invoke<void>("set_archive_lookup", { enabled }),
+  /** Returns how many links will be checked. */
+  startLinkCheck: (recheckAll: boolean) => invoke<number>("start_link_check", { recheckAll }),
+  cancelLinkCheck: () => invoke<void>("cancel_link_check"),
+  linkCheckRunning: () => invoke<boolean>("link_check_running"),
 };

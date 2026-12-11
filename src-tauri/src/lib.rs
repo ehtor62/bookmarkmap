@@ -1,20 +1,23 @@
 mod db;
 mod library;
+mod linkcheck;
 mod normalize;
 mod sources;
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 use db::Db;
-use library::{BookmarkItem, ScanReport, SourceInfo, SourceReport};
+use library::{BookmarkItem, ScanReport, Settings, SourceInfo, SourceReport};
+use linkcheck::run::{LinkCheckState, FINISHED_EVENT};
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -89,6 +92,63 @@ fn list_bookmarks(db: State<'_, Db>) -> Result<Vec<BookmarkItem>, String> {
     with_db(&db, |conn| library::list_bookmarks(conn))
 }
 
+#[tauri::command(async)]
+fn get_settings(db: State<'_, Db>) -> Result<Settings, String> {
+    with_db(&db, |conn| library::settings(conn))
+}
+
+#[tauri::command(async)]
+fn set_archive_lookup(db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    with_db(&db, |conn| library::set_archive_lookup(conn, enabled))
+}
+
+/// Starts checking links in the background and returns how many will be
+/// checked. Progress arrives as `link-check-progress` events, the end as a
+/// `link-check-finished` event.
+#[tauri::command(async)]
+fn start_link_check(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    checks: State<'_, LinkCheckState>,
+    recheck_all: bool,
+) -> Result<usize, String> {
+    if checks.running.swap(true, Ordering::SeqCst) {
+        return Err("A link check is already running.".into());
+    }
+    checks.cancel.store(false, Ordering::SeqCst);
+    let prepared = with_db(&db, |conn| -> Result<_, library::LibraryError> {
+        Ok((
+            library::links_to_check(conn, recheck_all, now_ms())?,
+            library::settings(conn)?.archive_lookup,
+        ))
+    });
+    let (items, archive) = match prepared {
+        Ok(p) => p,
+        Err(e) => {
+            checks.running.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    let total = items.len();
+    let cancel = checks.cancel.clone();
+    tauri::async_runtime::spawn(async move {
+        let finished = linkcheck::run::run(app.clone(), items, archive, cancel).await;
+        app.state::<LinkCheckState>().running.store(false, Ordering::SeqCst);
+        let _ = app.emit(FINISHED_EVENT, finished);
+    });
+    Ok(total)
+}
+
+#[tauri::command]
+fn cancel_link_check(checks: State<'_, LinkCheckState>) {
+    checks.cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn link_check_running(checks: State<'_, LinkCheckState>) -> bool {
+    checks.running.load(Ordering::SeqCst)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -101,6 +161,7 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let conn = db::open(&data_dir.join("bookmarkmap.db"))?;
             app.manage(Db(Mutex::new(conn)));
+            app.manage(LinkCheckState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -111,6 +172,11 @@ pub fn run() {
             set_source_enabled,
             remove_file_source,
             list_bookmarks,
+            get_settings,
+            set_archive_lookup,
+            start_link_check,
+            cancel_link_check,
+            link_check_running,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BookmarkMap");

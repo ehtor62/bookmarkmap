@@ -9,11 +9,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 
+use crate::linkcheck::CheckResult;
 use crate::normalize;
 use crate::sources::{self, RawBookmark, HTML_FILE};
+
+/// Links are checked again after this long.
+const RECHECK_AFTER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+const SETTING_ARCHIVE_LOOKUP: &str = "archive_lookup";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -69,6 +75,26 @@ pub struct BookmarkItem {
     pub added_at: Option<i64>,
     pub first_seen_at: i64,
     pub locations: Vec<LocationItem>,
+    /// The latest link check, if the link was checked.
+    pub health: Option<Health>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Health {
+    pub status: String,
+    pub http_status: Option<i64>,
+    pub final_url: Option<String>,
+    pub reason: Option<String>,
+    pub rescued_url: Option<String>,
+    pub archive_url: Option<String>,
+    pub checked_at: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub archive_lookup: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -263,12 +289,26 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
     }
 
     let mut stmt = conn.prepare(
-        "SELECT id, url, COALESCE(title, ''), added_at, first_seen_at
-         FROM bookmarks WHERE removed_at IS NULL",
+        "SELECT b.id, b.url, COALESCE(b.title, ''), b.added_at, b.first_seen_at,
+                c.status, c.http_status, c.final_url, c.reason, c.rescued_url, c.archive_url, c.checked_at
+         FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_id = b.id
+         WHERE b.removed_at IS NULL",
     )?;
     let rows = stmt.query_map([], |r| {
         let id: i64 = r.get(0)?;
         let url: String = r.get(1)?;
+        let health = match r.get::<_, Option<String>>(5)? {
+            Some(status) => Some(Health {
+                status,
+                http_status: r.get(6)?,
+                final_url: r.get(7)?,
+                reason: r.get(8)?,
+                rescued_url: r.get(9)?,
+                archive_url: r.get(10)?,
+                checked_at: r.get(11)?,
+            }),
+            None => None,
+        };
         Ok(BookmarkItem {
             id,
             host: normalize::display_host(&url),
@@ -277,6 +317,7 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
             added_at: r.get(3)?,
             first_seen_at: r.get(4)?,
             locations: Vec::new(),
+            health,
         })
     })?;
     let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -284,6 +325,69 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
         item.locations = locations.remove(&item.id).unwrap_or_default();
     }
     Ok(items)
+}
+
+/// Web links to check: those never checked or checked over 30 days ago,
+/// or every link when `all` is set.
+pub fn links_to_check(conn: &Connection, all: bool, now: i64) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.url FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_id = b.id
+         WHERE b.removed_at IS NULL
+           AND (b.url LIKE 'http://%' OR b.url LIKE 'https://%')
+           AND (?1 OR c.checked_at IS NULL OR c.checked_at < ?2)
+         ORDER BY b.id",
+    )?;
+    let rows = stmt.query_map(params![all, now - RECHECK_AFTER_MS], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, now: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO link_checks
+             (bookmark_id, status, http_status, final_url, reason, rescued_url, archive_url, checked_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(bookmark_id) DO UPDATE SET
+             status = excluded.status, http_status = excluded.http_status,
+             final_url = excluded.final_url, reason = excluded.reason,
+             rescued_url = excluded.rescued_url,
+             -- keep an archive copy found earlier if this check didn't look one up
+             archive_url = CASE WHEN excluded.status IN ('ok', 'redirected') THEN NULL
+                                ELSE COALESCE(excluded.archive_url, link_checks.archive_url) END,
+             checked_at = excluded.checked_at",
+        params![
+            bookmark_id,
+            result.status.as_str(),
+            result.http_status,
+            result.final_url,
+            result.reason,
+            result.rescued_url,
+            result.archive_url,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn settings(conn: &Connection) -> Result<Settings> {
+    let archive: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SETTING_ARCHIVE_LOOKUP],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(Settings {
+        archive_lookup: archive.as_deref() == Some("1"),
+    })
+}
+
+pub fn set_archive_lookup(conn: &Connection, enabled: bool) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![SETTING_ARCHIVE_LOOKUP, if enabled { "1" } else { "0" }],
+    )?;
+    Ok(())
 }
 
 struct StoreStats {
@@ -361,6 +465,7 @@ fn refresh_bookmarks(tx: &Transaction, now: i64) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::db;
+    use crate::linkcheck::classify::LinkStatus;
 
     fn bm(url: &str, title: &str, folder: &str, added: Option<i64>) -> RawBookmark {
         RawBookmark {
@@ -463,6 +568,60 @@ mod tests {
 
         remove_file_source(&mut conn, imported.id, 20).unwrap();
         assert!(list_bookmarks(&conn).unwrap().is_empty());
+    }
+
+    fn result(status: LinkStatus, archive: Option<&str>) -> CheckResult {
+        CheckResult {
+            status,
+            http_status: None,
+            final_url: None,
+            reason: None,
+            rescued_url: None,
+            archive_url: archive.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn link_checks_are_stored_and_due_again_after_30_days() {
+        let (_d, mut conn) = setup();
+        store(
+            &mut conn,
+            1,
+            &[
+                bm("https://a.example/", "A", "", None),
+                bm("ftp://files.example/x", "F", "", None),
+            ],
+            10,
+        );
+        let due = links_to_check(&conn, false, 1_000).unwrap();
+        assert_eq!(due.len(), 1, "only web links are checked");
+        let id = due[0].0;
+
+        let now = 1_000;
+        store_check(&conn, id, &result(LinkStatus::Dead, Some("https://web.archive.org/x")), now).unwrap();
+        assert!(links_to_check(&conn, false, now + 1).unwrap().is_empty());
+        assert_eq!(links_to_check(&conn, true, now + 1).unwrap().len(), 1);
+        assert_eq!(links_to_check(&conn, false, now + RECHECK_AFTER_MS + 1).unwrap().len(), 1);
+
+        // A later check without archive lookup keeps the archive copy found before.
+        store_check(&conn, id, &result(LinkStatus::Dead, None), now + 5).unwrap();
+        let item = list_bookmarks(&conn).unwrap().into_iter().find(|b| b.id == id).unwrap();
+        let health = item.health.unwrap();
+        assert_eq!(health.status, "dead");
+        assert_eq!(health.archive_url.as_deref(), Some("https://web.archive.org/x"));
+
+        // Once the link works again the archive copy is dropped.
+        store_check(&conn, id, &result(LinkStatus::Ok, None), now + 6).unwrap();
+        let item = list_bookmarks(&conn).unwrap().into_iter().find(|b| b.id == id).unwrap();
+        assert_eq!(item.health.unwrap().archive_url, None);
+    }
+
+    #[test]
+    fn archive_lookup_is_off_until_switched_on() {
+        let (_d, conn) = setup();
+        assert!(!settings(&conn).unwrap().archive_lookup);
+        set_archive_lookup(&conn, true).unwrap();
+        assert!(settings(&conn).unwrap().archive_lookup);
     }
 
     /// Scans the real browsers on this computer into a throwaway database and

@@ -57,6 +57,20 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE sources ADD COLUMN last_error TEXT;
     "#,
+    // v3: the latest link check of each bookmark.
+    r#"
+    CREATE TABLE link_checks (
+        bookmark_id INTEGER PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+        status      TEXT    NOT NULL,  -- ok, redirected, soft_dead, parked, dead, unknown
+        http_status INTEGER,
+        final_url   TEXT,              -- where the link leads now, if it moved
+        reason      TEXT,              -- plain-language explanation
+        rescued_url TEXT,              -- a shorter link that still works
+        archive_url TEXT,              -- a Wayback Machine copy
+        checked_at  INTEGER NOT NULL   -- unix ms
+    );
+    CREATE INDEX idx_link_checks_status ON link_checks(status);
+    "#,
 ];
 
 /// The schema version this build of the app expects.

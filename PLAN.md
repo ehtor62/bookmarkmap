@@ -5,7 +5,7 @@ BookmarkMap is a desktop app that scans all of a user's browser bookmarks, check
 ## Principles
 
 1. **Read-only.** The app never changes the user's browser bookmarks. Cleanups are offered as an exported bookmark file the user can import.
-2. **Local and private.** All AI runs on the user's machine. Bookmarks, page text and results stay in a local database. The only network traffic is visiting the bookmarked sites themselves to check them. The archive.org lookup for dead links is an opt-in setting, because it sends those URLs to archive.org.
+2. **Local and private.** All AI runs on the user's machine. Bookmarks, page text and results stay in a local database. The only network traffic is visiting the bookmarked sites themselves to check them, plus a request to wikipedia.org or cloudflare.com to tell "this link is dead" apart from "this computer is offline" (no bookmark data is sent). The archive.org lookup for dead links is an opt-in setting, because it sends those URLs to archive.org.
 3. **Folders don't matter.** Users keep saving bookmarks wherever they like. The map is a view on top, and folder names are only hints.
 4. **Cross-platform from day one.** Windows 11 first, but nothing in the design is tied to Windows.
 
@@ -75,7 +75,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 ### Phase 1: Windows MVP
 - [x] M0 Project setup: Tauri 2 + React + TypeScript, SQLite, CI build of the Windows installer
 - [x] M1 Import: Chromium + Firefox readers, HTML import, duplicate merge, simple list view with ages
-- [ ] M2 Link health: parallel checker, soft-dead detection, shorter-URL rescue, optional archive.org lookup
+- [x] M2 Link health: parallel checker, soft-dead detection, shorter-URL rescue, optional archive.org lookup
 - [ ] M3 Understanding: page text extraction, local embedding model (download on first run)
 - [ ] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement
 - [ ] M5 Map UI: Sigma.js map, zoom levels, health colours, age fading, search, filters, details panel
