@@ -364,6 +364,55 @@ pub fn shorter_urls(raw: &str) -> Vec<String> {
     out
 }
 
+/// Parent folders tried for a broken link, besides the home page.
+const NEARBY_TRIES: usize = 3;
+
+/// Shorter links worth trying for a broken one, best first: up to three
+/// nearby ones (without the `?query`, then parent folders), and always the
+/// website's home page last, however deep the link was. If the link names a
+/// language (`/kmu/de/...`), the home page in that language comes first.
+pub fn rescue_candidates(raw: &str) -> Vec<String> {
+    let (home, nearby): (Vec<String>, Vec<String>) =
+        shorter_urls(raw).into_iter().partition(|u| path_depth(u) == 0);
+    let mut out: Vec<String> = nearby.into_iter().take(NEARBY_TRIES).collect();
+    if let (Some(root), Ok(url)) = (home.first(), Url::parse(raw)) {
+        let language = url.path().split('/').find(|s| is_language_segment(s)).map(str::to_string);
+        if let Some(language) = language {
+            let localised = format!("{root}{language}");
+            if !out.iter().any(|u| normalize::key(u) == normalize::key(&localised)) {
+                out.push(localised);
+            }
+        }
+    }
+    out.extend(home);
+    out
+}
+
+/// Whether a link is a website's home page (`/`, or just a language folder like `/de`).
+pub fn is_home_page(raw: &str) -> bool {
+    Url::parse(raw).is_ok_and(|u| {
+        let segments: Vec<&str> = u.path().split('/').filter(|s| !s.is_empty()).collect();
+        match segments.as_slice() {
+            [] => true,
+            [only] => is_language_segment(only) || matches!(*only, "index.html" | "index.htm" | "index.php" | "home.html"),
+            _ => false,
+        }
+    })
+}
+
+/// The reason shown for a broken page whose website still works.
+pub fn reason_with_working_site(http_status: Option<u16>, reason: Option<String>) -> Option<String> {
+    match http_status {
+        Some(404) => Some(
+            "The page was not found (error 404), but the website itself still works. \
+             If the page is private and needs a sign-in, it may still work in your browser."
+                .into(),
+        ),
+        Some(410) => Some("The page was removed (error 410), but the website itself still works.".into()),
+        _ => reason,
+    }
+}
+
 /// Reads the Wayback Machine's "available" answer and returns the closest
 /// snapshot's address.
 pub fn parse_wayback(json: &str) -> Option<String> {
@@ -499,6 +548,36 @@ mod tests {
         );
         assert_eq!(shorter_urls("https://example.com/"), Vec::<String>::new());
         assert_eq!(shorter_urls("https://example.com/a/"), vec!["https://example.com/"]);
+    }
+
+    #[test]
+    fn deep_links_always_try_the_home_page() {
+        let deep = "https://www.example.ch/kmu/de/home/wissen/nachfolge/ende/aufloesung/schritte.html?x=1";
+        assert_eq!(
+            rescue_candidates(deep),
+            vec![
+                "https://www.example.ch/kmu/de/home/wissen/nachfolge/ende/aufloesung/schritte.html",
+                "https://www.example.ch/kmu/de/home/wissen/nachfolge/ende/aufloesung",
+                "https://www.example.ch/kmu/de/home/wissen/nachfolge/ende",
+                "https://www.example.ch/de",
+                "https://www.example.ch/",
+            ]
+        );
+        assert_eq!(
+            rescue_candidates("https://example.com/blog/post"),
+            vec!["https://example.com/blog", "https://example.com/"]
+        );
+        assert!(rescue_candidates("https://example.com/").is_empty());
+    }
+
+    #[test]
+    fn home_pages() {
+        assert!(is_home_page("https://www.kmu.admin.ch/de"));
+        assert!(is_home_page("https://example.com/"));
+        assert!(is_home_page("https://example.com/en-us/"));
+        assert!(is_home_page("https://example.com/index.html"));
+        assert!(!is_home_page("https://example.com/blog"));
+        assert!(!is_home_page("https://example.com/de/blog"));
     }
 
     #[test]

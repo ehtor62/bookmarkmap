@@ -6,6 +6,7 @@ import {
   BookmarkItem,
   CheckFinished,
   CheckTally,
+  LinkStatus,
   onCheckFinished,
   onCheckProgress,
   onUnderstandFinished,
@@ -113,6 +114,34 @@ function compare(sort: SortKey) {
 }
 
 const openLink = (url: string) => openUrl(url).catch(() => {});
+
+const isGone = (status: LinkStatus) => status === "dead" || status === "soft_dead" || status === "parked";
+
+/** The website answers, even though this page is gone. */
+const siteStillWorks = (b: BookmarkItem) => !!b.health?.rescuedUrl || b.health?.status === "soft_dead";
+
+/** The bookmark's title, or readable words from the end of its link. */
+function searchWords(b: BookmarkItem): string {
+  const title = b.title.trim();
+  if (title && !/^https?:\/\//i.test(title)) return title;
+  try {
+    const last = new URL(b.url).pathname.split("/").filter(Boolean).pop() ?? "";
+    return decodeURIComponent(last).replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[-_+.]+/g, " ").trim() || b.host;
+  } catch {
+    return b.host;
+  }
+}
+
+/**
+ * A web search for a broken bookmark: on its own website if that still works
+ * (pages often move when a site is reorganised), otherwise anywhere.
+ * Only opened when the user clicks, in their own browser.
+ */
+function searchUrl(b: BookmarkItem): string {
+  const words = searchWords(b);
+  const query = siteStillWorks(b) ? `site:${b.host} ${words}` : words;
+  return `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
+}
 
 function App() {
   const [sources, setSources] = useState<SourceInfo[]>([]);
@@ -662,7 +691,19 @@ function Row({ bookmark: b, sources, sourceById, now }: RowProps) {
             <>
               {" · "}
               <button className="link" title={h.rescuedUrl} onClick={() => openLink(h.rescuedUrl!)}>
-                try shorter link
+                {h.rescueIsHome ? "website's home page" : "try shorter link"}
+              </button>
+            </>
+          )}
+          {h && isGone(h.status) && (
+            <>
+              {" · "}
+              <button
+                className="link"
+                title={`Opens a DuckDuckGo search for “${searchWords(b)}” in your browser`}
+                onClick={() => openLink(searchUrl(b))}
+              >
+                {siteStillWorks(b) ? "search this website" : "search the web"}
               </button>
             </>
           )}

@@ -91,6 +91,8 @@ pub struct Health {
     pub final_url: Option<String>,
     pub reason: Option<String>,
     pub rescued_url: Option<String>,
+    /// The rescue is only the website's home page, not a nearby page.
+    pub rescue_is_home: bool,
     pub archive_url: Option<String>,
     pub checked_at: i64,
 }
@@ -310,6 +312,9 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
                 http_status: r.get(6)?,
                 final_url: r.get(7)?,
                 reason: r.get(8)?,
+                rescue_is_home: r
+                    .get::<_, Option<String>>(9)?
+                    .is_some_and(|u| crate::linkcheck::classify::is_home_page(&u)),
                 rescued_url: r.get(9)?,
                 archive_url: r.get(10)?,
                 checked_at: r.get(11)?,

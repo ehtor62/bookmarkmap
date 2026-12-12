@@ -26,7 +26,6 @@ const REQUESTS_PER_SITE: usize = 2;
 /// Enough for the title, description and the start of the text, even on
 /// pages with large inline scripts.
 const BODY_HEAD_BYTES: usize = 128 * 1024;
-const MAX_RESCUE_TRIES: usize = 4;
 
 // A browser-like identity: many sites refuse unknown programs outright.
 // "BookmarkMap" at the end says honestly who is asking.
@@ -166,6 +165,9 @@ impl Checker {
         );
         if matches!(result.status, LinkStatus::Dead | LinkStatus::SoftDead) && site_exists {
             result.rescued_url = self.rescue(url, result.final_url.as_deref()).await;
+            if result.rescued_url.is_some() && result.status == LinkStatus::Dead {
+                result.reason = classify::reason_with_working_site(result.http_status, result.reason.take());
+            }
         }
         if look_up_archive && result.status.is_gone() {
             result.archive_url = self.archive_copy(url).await;
@@ -228,16 +230,18 @@ impl Checker {
         gate.acquire_owned().await.expect("semaphore is never closed")
     }
 
-    /// Tries shorter versions of a dead link and returns the first that works.
+    /// Tries shorter versions of a dead link (a few nearby ones, then the
+    /// home page) and returns the first that works. The page a broken link
+    /// already sends you to is no rescue.
     async fn rescue(&self, url: &str, final_url: Option<&str>) -> Option<String> {
         let landed_on = final_url.and_then(normalize::key);
-        for candidate in classify::shorter_urls(url)
+        for candidate in classify::rescue_candidates(url)
             .into_iter()
-            .filter(|c| normalize::key(c) != landed_on)
-            .take(MAX_RESCUE_TRIES)
+            .filter(|c| landed_on.is_none() || normalize::key(c) != landed_on)
         {
             if let Probe::Answered { verdict, final_url, .. } = self.probe(&candidate).await {
-                if matches!(verdict.status, LinkStatus::Ok | LinkStatus::Redirected) {
+                let works = matches!(verdict.status, LinkStatus::Ok | LinkStatus::Redirected);
+                if works && (landed_on.is_none() || normalize::key(&final_url) != landed_on) {
                     return Some(final_url);
                 }
             }
@@ -408,6 +412,12 @@ mod tests {
 
         let home_redirect = check(&base, "/old-page").await;
         assert_eq!(home_redirect.rescued_url, None, "the home page it lands on is no rescue");
+
+        // However deep the link, the home page is tried last.
+        let deep = check(&base, "/kmu/de/home/wissen/nachfolge/ende/aufloesung/schritte.html").await;
+        assert_eq!(deep.status, LinkStatus::Dead);
+        assert_eq!(deep.rescued_url, Some(format!("{base}/")));
+        assert!(deep.reason.unwrap().contains("website itself still works"));
     }
 
     #[tokio::test]
@@ -491,5 +501,14 @@ mod tests {
         let checker = Checker::new().unwrap();
         let result = runtime.block_on(checker.check("http://192.168.1.1/", false)).unwrap();
         assert_eq!(result.status, LinkStatus::Unknown);
+    }
+    /// Checks one link given in BOOKMARKMAP_CHECK_URL and prints the result. Run with:
+    /// `$env:BOOKMARKMAP_CHECK_URL="https://..."; cargo test check_one_link -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn check_one_link() {
+        let url = std::env::var("BOOKMARKMAP_CHECK_URL").expect("set BOOKMARKMAP_CHECK_URL");
+        let result = Checker::new().unwrap().check(&url, false).await.expect("went offline");
+        println!("{result:#?}");
     }
 }

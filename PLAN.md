@@ -57,7 +57,7 @@ The app scans every profile of every browser it finds. The user can tick which o
 1. **Collect.** Read all sources, normalise URLs, merge duplicates, and remember every folder a bookmark lived in.
 2. **Quick map.** Build a first map right away from titles, URLs and folder names, so the user sees something within seconds.
 3. **Check links** in the background: about 16 requests in parallel, at most 2 per website, polite timeouts. Possible results: works / redirects / parked or soft-dead / dead.
-4. **Rescue dead links.** Try shorter versions of the URL (`/blog/2015/post` → `/blog/2015` → `/blog` → the domain). If the user allowed it, also look up an archive.org copy.
+4. **Rescue dead links.** Try up to three shorter versions of the URL (`/blog/2015/post` → `/blog/2015` → `/blog`), then always the home page, in the link's language if it names one (`/de`). A home-page rescue is labelled as such. Offer a web search for the bookmark's title, limited to its website if that still works (opened in the user's browser only on click). If the user allowed it, also look up an archive.org copy.
 5. **Read pages.** Extract the title, description and the start of the visible text. This happens during the link check, from the same download, so no page is fetched twice.
 6. **Refine the map.** Compute embeddings from the page text, re-cluster, and name the topics. The map updates in place.
 7. **Cache everything.** The next scan only processes new or changed bookmarks. Links are rechecked about monthly.

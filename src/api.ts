@@ -42,6 +42,8 @@ export interface Health {
   finalUrl: string | null;
   reason: string | null;
   rescuedUrl: string | null;
+  /** The rescue is only the website's home page, not a nearby page. */
+  rescueIsHome: boolean;
   archiveUrl: string | null;
   checkedAt: number;
 }
