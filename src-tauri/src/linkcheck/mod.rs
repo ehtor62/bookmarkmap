@@ -6,6 +6,7 @@
 //! at a time, so no site is hammered.
 
 pub mod classify;
+pub mod page;
 pub mod run;
 
 use std::collections::HashMap;
@@ -19,9 +20,12 @@ use url::Url;
 
 use crate::normalize;
 use classify::{Answer, Failure, LinkStatus, Verdict};
+use page::PageInfo;
 
 const REQUESTS_PER_SITE: usize = 2;
-const BODY_HEAD_BYTES: usize = 64 * 1024;
+/// Enough for the title, description and the start of the text, even on
+/// pages with large inline scripts.
+const BODY_HEAD_BYTES: usize = 128 * 1024;
 const MAX_RESCUE_TRIES: usize = 4;
 
 // A browser-like identity: many sites refuse unknown programs outright.
@@ -46,6 +50,12 @@ pub struct CheckResult {
     pub rescued_url: Option<String>,
     /// A copy of the page on the Wayback Machine (archive.org).
     pub archive_url: Option<String>,
+    /// What the page says about itself. `Some` whenever the page works (empty
+    /// for a sign-in page, which says nothing about the bookmark), so it is
+    /// not fetched again just for its text. `None` when the link is broken:
+    /// text read earlier is then kept.
+    #[serde(skip)]
+    pub page: Option<PageInfo>,
 }
 
 /// The internet connection dropped during the check; results would be wrong.
@@ -57,6 +67,7 @@ enum Probe {
         http_status: u16,
         final_url: String,
         verdict: Verdict,
+        page: Option<PageInfo>,
     },
     Failed(Failure),
 }
@@ -113,12 +124,13 @@ impl Checker {
                 reason: Some("An address on a local network: it only works there, so it was not checked.".into()),
                 rescued_url: None,
                 archive_url: None,
+                page: None,
             });
         }
 
-        let (verdict, http_status, final_url, failure) = match self.probe(url).await {
-            Probe::Answered { http_status, final_url, verdict } => {
-                (verdict, Some(http_status), Some(final_url), None)
+        let (verdict, http_status, final_url, failure, page) = match self.probe(url).await {
+            Probe::Answered { http_status, final_url, verdict, page } => {
+                (verdict, Some(http_status), Some(final_url), None, page)
             }
             Probe::Failed(failure) => {
                 if !matches!(failure, Failure::Timeout | Failure::Certificate | Failure::RedirectLoop)
@@ -126,10 +138,17 @@ impl Checker {
                 {
                     return Err(Offline);
                 }
-                (classify::classify_failure(&failure), None, None, Some(failure))
+                (classify::classify_failure(&failure), None, None, Some(failure), None)
             }
         };
 
+        let page = match verdict.status {
+            LinkStatus::Ok | LinkStatus::Redirected if verdict.reason.as_deref() == Some(classify::SIGN_IN) => {
+                Some(PageInfo::default())
+            }
+            LinkStatus::Ok | LinkStatus::Redirected => Some(page.unwrap_or_default()),
+            _ => None,
+        };
         let mut result = CheckResult {
             status: verdict.status,
             http_status,
@@ -137,6 +156,7 @@ impl Checker {
             reason: verdict.reason,
             rescued_url: None,
             archive_url: None,
+            page,
         };
 
         // A shorter link can only help if the website itself still exists.
@@ -160,13 +180,17 @@ impl Checker {
             Ok(mut response) => {
                 let http_status = response.status().as_u16();
                 let final_url = response.url().to_string();
-                let is_page = response
+                let content_type = response
                     .headers()
                     .get(header::CONTENT_TYPE)
                     .and_then(|v| v.to_str().ok())
+                    .map(str::to_ascii_lowercase);
+                let is_plain = content_type.as_deref().is_some_and(|ct| ct.contains("text/plain"));
+                let is_page = content_type
+                    .as_deref()
                     .is_none_or(|ct| ct.contains("html") || ct.contains("text/plain"));
                 let body_head = if response.status().is_success() && is_page {
-                    read_head(&mut response).await
+                    page::decode(&read_head(&mut response).await, content_type.as_deref())
                 } else {
                     String::new()
                 };
@@ -176,7 +200,14 @@ impl Checker {
                     http_status,
                     body_head: &body_head,
                 });
-                Probe::Answered { http_status, final_url, verdict }
+                let page = (!body_head.is_empty()).then(|| {
+                    if is_plain {
+                        page::from_plain_text(&body_head)
+                    } else {
+                        page::extract(&body_head)
+                    }
+                });
+                Probe::Answered { http_status, final_url, verdict, page }
             }
             Err(e) => Probe::Failed(failure_of(&e)),
         }
@@ -242,7 +273,7 @@ impl Checker {
     }
 }
 
-async fn read_head(response: &mut reqwest::Response) -> String {
+async fn read_head(response: &mut reqwest::Response) -> Vec<u8> {
     let mut bytes = Vec::new();
     while bytes.len() < BODY_HEAD_BYTES {
         match response.chunk().await {
@@ -251,7 +282,7 @@ async fn read_head(response: &mut reqwest::Response) -> String {
         }
     }
     bytes.truncate(BODY_HEAD_BYTES);
-    String::from_utf8_lossy(&bytes).into_owned()
+    bytes
 }
 
 /// Turns a request error into one of the cases we treat differently.

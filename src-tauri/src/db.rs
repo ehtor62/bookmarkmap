@@ -71,6 +71,25 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX idx_link_checks_status ON link_checks(status);
     "#,
+    // v4: what each page says about itself, and the AI model's "meaning
+    // fingerprint" (embedding) of each bookmark.
+    r#"
+    CREATE TABLE pages (
+        bookmark_id INTEGER PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+        lang        TEXT,              -- main language code, e.g. "de"
+        title       TEXT,
+        description TEXT,
+        text        TEXT    NOT NULL DEFAULT '',  -- start of the visible text
+        read_at     INTEGER NOT NULL   -- unix ms
+    );
+    CREATE TABLE embeddings (
+        bookmark_id INTEGER PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+        model       TEXT    NOT NULL,  -- which AI model made it
+        input_hash  TEXT    NOT NULL,  -- hash of the text it was made from
+        vector      BLOB    NOT NULL,  -- little-endian f32 values
+        made_at     INTEGER NOT NULL   -- unix ms
+    );
+    "#,
 ];
 
 /// The schema version this build of the app expects.

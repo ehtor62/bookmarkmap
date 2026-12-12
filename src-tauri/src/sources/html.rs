@@ -103,7 +103,7 @@ fn inner_text(text: &str, lower: &str, from: usize, close: &str) -> (String, usi
 }
 
 /// Reads one attribute (case-insensitive name) from a tag's inside.
-fn attribute(tag: &str, wanted: &str) -> Option<String> {
+pub(crate) fn attribute(tag: &str, wanted: &str) -> Option<String> {
     let bytes = tag.as_bytes();
     let mut i = 0;
     // Skip the tag name.
@@ -165,7 +165,7 @@ fn parse_date(raw: &str) -> Option<i64> {
     Some(ms)
 }
 
-fn decode_entities(s: &str) -> String {
+pub(crate) fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
     }

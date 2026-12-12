@@ -12,7 +12,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 
-use crate::linkcheck::CheckResult;
+use crate::linkcheck::{page, CheckResult};
 use crate::normalize;
 use crate::sources::{self, RawBookmark, HTML_FILE};
 
@@ -20,6 +20,8 @@ use crate::sources::{self, RawBookmark, HTML_FILE};
 const RECHECK_AFTER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const SETTING_ARCHIVE_LOOKUP: &str = "archive_lookup";
+/// Length of the page summary shown under each bookmark.
+const SUMMARY_CHARS: usize = 240;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
@@ -77,6 +79,8 @@ pub struct BookmarkItem {
     pub locations: Vec<LocationItem>,
     /// The latest link check, if the link was checked.
     pub health: Option<Health>,
+    /// What the page says it is about (its description, or the start of its text).
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -290,8 +294,11 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
 
     let mut stmt = conn.prepare(
         "SELECT b.id, b.url, COALESCE(b.title, ''), b.added_at, b.first_seen_at,
-                c.status, c.http_status, c.final_url, c.reason, c.rescued_url, c.archive_url, c.checked_at
-         FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_id = b.id
+                c.status, c.http_status, c.final_url, c.reason, c.rescued_url, c.archive_url, c.checked_at,
+                COALESCE(NULLIF(p.description, ''), NULLIF(substr(p.text, 1, 400), ''))
+         FROM bookmarks b
+         LEFT JOIN link_checks c ON c.bookmark_id = b.id
+         LEFT JOIN pages p ON p.bookmark_id = b.id
          WHERE b.removed_at IS NULL",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -318,6 +325,9 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
             first_seen_at: r.get(4)?,
             locations: Vec::new(),
             health,
+            summary: r
+                .get::<_, Option<String>>(12)?
+                .map(|s| page::shorten(&s, SUMMARY_CHARS)),
         })
     })?;
     let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -328,13 +338,16 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
 }
 
 /// Web links to check: those never checked or checked over 30 days ago,
-/// or every link when `all` is set.
+/// working links whose page text hasn't been read yet (checked by an older
+/// version of the app), or every link when `all` is set.
 pub fn links_to_check(conn: &Connection, all: bool, now: i64) -> Result<Vec<(i64, String)>> {
     let mut stmt = conn.prepare(
         "SELECT b.id, b.url FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_id = b.id
          WHERE b.removed_at IS NULL
            AND (b.url LIKE 'http://%' OR b.url LIKE 'https://%')
-           AND (?1 OR c.checked_at IS NULL OR c.checked_at < ?2)
+           AND (?1 OR c.checked_at IS NULL OR c.checked_at < ?2
+                OR (c.status IN ('ok', 'redirected')
+                    AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.bookmark_id = b.id)))
          ORDER BY b.id",
     )?;
     let rows = stmt.query_map(params![all, now - RECHECK_AFTER_MS], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -365,6 +378,20 @@ pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, no
             now
         ],
     )?;
+    if let Some(page) = &result.page {
+        // An empty reading (e.g. now a sign-in page) keeps what was read before.
+        conn.execute(
+            "INSERT INTO pages (bookmark_id, lang, title, description, text, read_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(bookmark_id) DO UPDATE SET
+                 lang = COALESCE(excluded.lang, pages.lang),
+                 title = COALESCE(excluded.title, pages.title),
+                 description = COALESCE(excluded.description, pages.description),
+                 text = CASE WHEN excluded.text = '' THEN pages.text ELSE excluded.text END,
+                 read_at = excluded.read_at",
+            params![bookmark_id, page.lang, page.title, page.description, page.text, now],
+        )?;
+    }
     Ok(())
 }
 
@@ -466,6 +493,7 @@ mod tests {
     use super::*;
     use crate::db;
     use crate::linkcheck::classify::LinkStatus;
+    use crate::linkcheck::page::PageInfo;
 
     fn bm(url: &str, title: &str, folder: &str, added: Option<i64>) -> RawBookmark {
         RawBookmark {
@@ -578,7 +606,46 @@ mod tests {
             reason: None,
             rescued_url: None,
             archive_url: archive.map(str::to_string),
+            page: None,
         }
+    }
+
+    #[test]
+    fn page_text_is_stored_kept_and_shown_as_summary() {
+        let (_d, mut conn) = setup();
+        store(&mut conn, 1, &[bm("https://a.example/", "A", "", None)], 10);
+        let id = links_to_check(&conn, false, 100).unwrap()[0].0;
+
+        // Checked by an older version: works, but its text was never read.
+        store_check(&conn, id, &result(LinkStatus::Ok, None), 100).unwrap();
+        assert_eq!(links_to_check(&conn, false, 101).unwrap().len(), 1, "due to read its text");
+
+        let mut ok = result(LinkStatus::Ok, None);
+        ok.page = Some(PageInfo {
+            lang: Some("en".into()),
+            title: Some("Pasta".into()),
+            description: None,
+            text: "How to make fresh pasta at home.".into(),
+        });
+        store_check(&conn, id, &ok, 102).unwrap();
+        assert!(links_to_check(&conn, false, 103).unwrap().is_empty());
+        let item = list_bookmarks(&conn).unwrap().remove(0);
+        assert_eq!(item.summary.as_deref(), Some("How to make fresh pasta at home."));
+
+        // Now behind a sign-in: what was read before is kept.
+        ok.page = Some(PageInfo::default());
+        store_check(&conn, id, &ok, 104).unwrap();
+        let item = list_bookmarks(&conn).unwrap().remove(0);
+        assert_eq!(item.summary.as_deref(), Some("How to make fresh pasta at home."));
+
+        // A description wins over the page text.
+        ok.page = Some(PageInfo {
+            description: Some("Fresh pasta recipes".into()),
+            ..PageInfo::default()
+        });
+        store_check(&conn, id, &ok, 105).unwrap();
+        let item = list_bookmarks(&conn).unwrap().remove(0);
+        assert_eq!(item.summary.as_deref(), Some("Fresh pasta recipes"));
     }
 
     #[test]

@@ -8,11 +8,16 @@ import {
   CheckTally,
   onCheckFinished,
   onCheckProgress,
+  onUnderstandFinished,
+  onUnderstandProgress,
   ScanReport,
   Settings,
   SourceInfo,
+  UnderstandFinished,
+  UnderstandProgress,
+  UnderstandStatus,
 } from "./api";
-import { ageRatio, formatAge, formatDate, formatFolder, formatNumber, yearOf } from "./format";
+import { ageRatio, formatAge, formatBytes, formatDate, formatFolder, formatNumber, yearOf } from "./format";
 import { HEALTH_FILTERS, HealthFilter, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 import "./App.css";
 
@@ -65,6 +70,33 @@ function checkSummary(f: CheckFinished): Notice {
   return { kind: f.error ? "error" : "info", text };
 }
 
+function understandSummary(f: UnderstandFinished): Notice | null {
+  if (f.error) return { kind: "error", text: f.error };
+  if (f.phase === "download") {
+    return f.cancelled ? { kind: "info", text: "The AI model download was stopped." } : null;
+  }
+  if (f.cancelled) {
+    return {
+      kind: "info",
+      text: `Stopped after ${formatNumber(f.done)} of ${formatNumber(f.total)} bookmarks. The rest will be done next time.`,
+    };
+  }
+  return f.done > 0
+    ? { kind: "info", text: `Worked out what ${formatNumber(f.done)} bookmarks are about. You can now search by meaning.` }
+    : null;
+}
+
+function understandProgressText(p: UnderstandProgress | null): string {
+  if (!p) return "Starting the AI…";
+  if (p.phase === "download") {
+    return `Downloading the AI model… ${formatBytes(p.done)} of ${formatBytes(p.total)}`;
+  }
+  return `Working out what bookmarks are about… ${formatNumber(p.done)} of ${formatNumber(p.total)}`;
+}
+
+/** How many of the closest bookmarks a search by meaning shows. */
+const MEANING_RESULTS = 100;
+
 function compare(sort: SortKey) {
   return (a: BookmarkItem, b: BookmarkItem): number => {
     switch (sort) {
@@ -93,8 +125,16 @@ function App() {
   const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState<CheckTally | null>(null);
+  const [ai, setAi] = useState<UnderstandStatus | null>(null);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiProgress, setAiProgress] = useState<UnderstandProgress | null>(null);
+  const [byMeaning, setByMeaning] = useState(false);
+  const [meaning, setMeaning] = useState<{ query: string; scores: Map<number, number> } | null>(null);
+  const [meaningBusy, setMeaningBusy] = useState(false);
   const deferredQuery = useDeferredValue(query);
   const lastReload = useRef(0);
+  /** Runs started by the app itself only report problems, not success. */
+  const quietAiRun = useRef(false);
 
   const reload = useCallback(async () => {
     lastReload.current = Date.now();
@@ -103,11 +143,94 @@ function App() {
     setBookmarks(b);
   }, []);
 
+  const refreshAi = useCallback(async () => {
+    const status = await api.understandingStatus();
+    setAi(status);
+    setAiRunning(status.running);
+    return status;
+  }, []);
+
+  const startUnderstanding = useCallback(
+    async (quiet: boolean) => {
+      try {
+        const status = await refreshAi();
+        if (status.running || (status.modelInstalled && status.pending === 0)) return;
+        quietAiRun.current = quiet;
+        await api.startUnderstanding();
+        setAiRunning(true);
+        setAiProgress(null);
+      } catch (e) {
+        setNotice({ kind: "error", text: String(e) });
+      }
+    },
+    [refreshAi],
+  );
+
+  /** After new bookmarks or page texts arrive: let the AI catch up, if it is set up. */
+  const understandIfReady = useCallback(async () => {
+    const status = await refreshAi().catch(() => null);
+    if (status?.modelInstalled && status.pending > 0 && !status.running) {
+      await startUnderstanding(true);
+    }
+  }, [refreshAi, startUnderstanding]);
+
   useEffect(() => {
     reload().catch((e) => setNotice({ kind: "error", text: String(e) }));
     api.getSettings().then(setSettings).catch(() => {});
     api.linkCheckRunning().then(setChecking).catch(() => {});
-  }, [reload]);
+    refreshAi().catch(() => {});
+  }, [reload, refreshAi]);
+
+  // Live updates from the AI.
+  useEffect(() => {
+    const progressSub = onUnderstandProgress((p) => {
+      setAiRunning(true);
+      setAiProgress(p);
+    });
+    const finishedSub = onUnderstandFinished((f) => {
+      setAiRunning(false);
+      setAiProgress(null);
+      const summary = understandSummary(f);
+      if (summary && (!quietAiRun.current || summary.kind === "error")) setNotice(summary);
+      quietAiRun.current = false;
+      refreshAi().catch(() => {});
+    });
+    return () => {
+      progressSub.then((un) => un());
+      finishedSub.then((un) => un());
+    };
+  }, [refreshAi]);
+
+  // Searching by meaning needs understood bookmarks.
+  useEffect(() => {
+    if (ai && ai.understood === 0) setByMeaning(false);
+  }, [ai]);
+
+  // Search by meaning: ask the AI once typing pauses.
+  useEffect(() => {
+    const q = query.trim();
+    if (!byMeaning || q.length < 2) {
+      setMeaning(null);
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(async () => {
+      setMeaningBusy(true);
+      try {
+        const matches = await api.searchByMeaning(q, MEANING_RESULTS);
+        if (!stale) setMeaning({ query: q, scores: new Map(matches.map((m) => [m.id, m.score])) });
+      } catch (e) {
+        if (!stale) setNotice({ kind: "error", text: String(e) });
+      } finally {
+        if (!stale) setMeaningBusy(false);
+      }
+    }, 350);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+      setMeaningBusy(false);
+    };
+  }, [query, byMeaning]);
 
   // Live updates from a running link check.
   useEffect(() => {
@@ -122,12 +245,14 @@ function App() {
       setProgress(null);
       setNotice(checkSummary(f));
       reload().catch(() => {});
+      // The check read what the pages say: the AI can now understand them better.
+      understandIfReady().catch(() => {});
     });
     return () => {
       progressSub.then((un) => un());
       finishedSub.then((un) => un());
     };
-  }, [reload]);
+  }, [reload, understandIfReady]);
 
   async function run(label: string, task: () => Promise<Notice | void>) {
     setBusy(label);
@@ -147,6 +272,7 @@ function App() {
     run("Scanning…", async () => {
       const report = await api.scan();
       const fresh = await api.listSources();
+      understandIfReady().catch(() => {});
       return scanSummary(report, fresh);
     });
 
@@ -192,14 +318,23 @@ function App() {
 
   const sourceById = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
 
+  const meaningActive = byMeaning && meaning !== null;
+
   const visible = useMemo(() => {
+    if (byMeaning && meaning) {
+      const score = (b: BookmarkItem) => meaning.scores.get(b.id) ?? -1;
+      return bookmarks
+        .filter((b) => meaning.scores.has(b.id) && matchesHealth(b.health, healthFilter))
+        .sort((a, b) => score(b) - score(a));
+    }
     const words = deferredQuery.toLowerCase().split(/\s+/).filter(Boolean);
     const matches = (b: BookmarkItem) => {
       if (!matchesHealth(b.health, healthFilter)) return false;
-      if (words.length === 0) return true;
+      if (words.length === 0 || byMeaning) return true;
       const haystack = [
         b.title,
         b.url,
+        b.summary ?? "",
         ...b.locations.map((l) => l.folderPath),
         ...b.locations.map((l) => sourceById.get(l.sourceId)?.browserLabel ?? ""),
       ]
@@ -208,7 +343,7 @@ function App() {
       return words.every((w) => haystack.includes(w));
     };
     return bookmarks.filter(matches).sort(compare(sort));
-  }, [bookmarks, deferredQuery, sort, sourceById, healthFilter]);
+  }, [bookmarks, deferredQuery, sort, sourceById, healthFilter, byMeaning, meaning]);
 
   const stats = useMemo(() => {
     const oldest = bookmarks.reduce<number | null>(
@@ -226,19 +361,38 @@ function App() {
 
   const now = Date.now();
   const filtered = deferredQuery !== "" || healthFilter !== "all";
+  const canSearchByMeaning = (ai?.understood ?? 0) > 0;
 
   return (
     <div className="app">
       <header className="topbar">
         <h1 className="brand">BookmarkMap</h1>
-        <input
-          className="search"
-          type="search"
-          placeholder="Search titles, links and folders"
-          value={query}
-          onChange={(e) => setQuery(e.currentTarget.value)}
-          disabled={bookmarks.length === 0}
-        />
+        <div className="search-box">
+          <input
+            className="search"
+            type="search"
+            placeholder={byMeaning ? "Describe what you're looking for, in any language" : "Search titles, links and folders"}
+            value={query}
+            onChange={(e) => setQuery(e.currentTarget.value)}
+            disabled={bookmarks.length === 0}
+          />
+          <label
+            className={`toggle ${canSearchByMeaning ? "" : "off"}`}
+            title={
+              canSearchByMeaning
+                ? "Finds bookmarks about what you describe, even if they use other words or another language."
+                : "Download the AI model (under Understanding) to search by meaning."
+            }
+          >
+            <input
+              type="checkbox"
+              checked={byMeaning}
+              onChange={() => setByMeaning(!byMeaning)}
+              disabled={!canSearchByMeaning}
+            />
+            By meaning
+          </label>
+        </div>
         <button className="secondary compact" onClick={() => startCheck(false)} disabled={busy !== null || checking}>
           Check links
         </button>
@@ -248,25 +402,25 @@ function App() {
       </header>
 
       {checking && (
-        <div className="progress" role="status">
-          <div className="progress-text">
-            {progress
+        <ProgressBar
+          text={
+            progress
               ? `Checking links… ${formatNumber(progress.done)} of ${formatNumber(progress.total)}` +
                 (progress.dead + progress.gone > 0
                   ? ` · ${formatNumber(progress.dead + progress.gone)} broken so far`
                   : "")
-              : "Checking links…"}
-          </div>
-          <div className="progress-track" aria-hidden>
-            <div
-              className="progress-fill"
-              style={{ width: progress && progress.total ? `${(progress.done / progress.total) * 100}%` : "0%" }}
-            />
-          </div>
-          <button className="link" onClick={() => api.cancelLinkCheck()}>
-            Stop
-          </button>
-        </div>
+              : "Checking links…"
+          }
+          ratio={progress && progress.total ? progress.done / progress.total : 0}
+          onStop={() => api.cancelLinkCheck()}
+        />
+      )}
+      {aiRunning && (
+        <ProgressBar
+          text={understandProgressText(aiProgress)}
+          ratio={aiProgress && aiProgress.total ? aiProgress.done / aiProgress.total : 0}
+          onStop={() => api.cancelUnderstanding()}
+        />
       )}
 
       <div className="layout">
@@ -333,6 +487,41 @@ function App() {
           <p className="muted small hint">
             “Check links” only checks links that are new or weren't checked in the last 30 days.
           </p>
+
+          <h2 className="section">Understanding</h2>
+          {ai && !ai.modelInstalled && !aiRunning && (
+            <>
+              <p className="muted small">
+                An AI model can work out what each bookmark is about, so you can search by meaning and
+                see your bookmarks grouped into topics. It runs on this computer: your bookmarks are never
+                sent anywhere.
+              </p>
+              <button className="secondary" onClick={() => startUnderstanding(false)} disabled={busy !== null}>
+                Download AI model ({formatBytes(ai.downloadBytes)})
+              </button>
+              <p className="muted small hint">
+                A one-time download from Hugging Face, where the model (multilingual-e5-small) is
+                published.
+              </p>
+            </>
+          )}
+          {ai && ai.modelInstalled && (
+            <>
+              <p className="small">
+                {formatNumber(ai.understood)} of {formatNumber(ai.understood + ai.pending)} bookmarks
+                understood
+              </p>
+              {ai.pending > 0 && !aiRunning && (
+                <button className="secondary" onClick={() => startUnderstanding(false)} disabled={busy !== null}>
+                  Understand {formatNumber(ai.pending)} new or changed
+                </button>
+              )}
+              <p className="muted small hint">
+                Works best after “Check links”, which also reads what each page says about itself. After
+                that, new bookmarks are understood automatically.
+              </p>
+            </>
+          )}
         </aside>
 
         <main className="main">
@@ -356,15 +545,23 @@ function App() {
           ) : (
             <>
               <div className="summary">
-                <span>
-                  {filtered
-                    ? `${formatNumber(visible.length)} of ${formatNumber(stats.total)} bookmarks`
-                    : `${formatNumber(stats.total)} bookmarks`}
-                  {stats.inSeveralPlaces > 0 &&
-                    ` · ${formatNumber(stats.inSeveralPlaces)} saved in more than one place`}
-                  {stats.oldestYear && ` · oldest from ${stats.oldestYear}`}
-                  {stats.checked > 0 && ` · ${formatNumber(stats.problems)} broken`}
-                </span>
+                {meaningActive ? (
+                  <span>
+                    {`The ${formatNumber(visible.length)} bookmarks closest in meaning to “${meaning.query}”, best first`}
+                    {meaningBusy && " · searching…"}
+                  </span>
+                ) : (
+                  <span>
+                    {filtered && !byMeaning
+                      ? `${formatNumber(visible.length)} of ${formatNumber(stats.total)} bookmarks`
+                      : `${formatNumber(stats.total)} bookmarks`}
+                    {stats.inSeveralPlaces > 0 &&
+                      ` · ${formatNumber(stats.inSeveralPlaces)} saved in more than one place`}
+                    {stats.oldestYear && ` · oldest from ${stats.oldestYear}`}
+                    {stats.checked > 0 && ` · ${formatNumber(stats.problems)} broken`}
+                    {byMeaning && meaningBusy && " · searching…"}
+                  </span>
+                )}
                 <div className="controls">
                   <select
                     aria-label="Filter by link health"
@@ -381,6 +578,8 @@ function App() {
                     aria-label="Sort"
                     value={sort}
                     onChange={(e) => setSort(e.currentTarget.value as SortKey)}
+                    disabled={meaningActive}
+                    title={meaningActive ? "Sorted by how closely they match" : undefined}
                   >
                     <option value="newest">Newest first</option>
                     <option value="oldest">Oldest first</option>
@@ -400,6 +599,27 @@ function App() {
           )}
         </main>
       </div>
+    </div>
+  );
+}
+
+interface ProgressBarProps {
+  text: string;
+  /** 0 to 1. */
+  ratio: number;
+  onStop: () => void;
+}
+
+function ProgressBar({ text, ratio, onStop }: ProgressBarProps) {
+  return (
+    <div className="progress" role="status">
+      <div className="progress-text">{text}</div>
+      <div className="progress-track" aria-hidden>
+        <div className="progress-fill" style={{ width: `${Math.min(1, ratio) * 100}%` }} />
+      </div>
+      <button className="link" onClick={onStop}>
+        Stop
+      </button>
     </div>
   );
 }
@@ -455,6 +675,11 @@ function Row({ bookmark: b, sources, sourceById, now }: RowProps) {
             </>
           )}
         </span>
+        {b.summary && (
+          <span className="about" title={b.summary}>
+            {b.summary}
+          </span>
+        )}
       </div>
       <div className="cell-place" title={allPlaces}>
         {firstSource && (

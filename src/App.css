@@ -100,10 +100,18 @@ select {
   white-space: nowrap;
 }
 
+.search-box {
+  flex: 1;
+  max-width: 640px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .search {
   flex: 1;
-  max-width: 560px;
-  margin-left: auto;
+  min-width: 0;
   padding: 7px 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -113,6 +121,20 @@ select {
 .search:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toggle.off {
+  color: var(--muted);
+  cursor: default;
 }
 
 .layout {
@@ -400,6 +422,19 @@ button:disabled {
 
 .host button.link {
   font-size: 12px;
+}
+
+/* What the page says about itself: two lines at most. */
+.about {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .cell-health {

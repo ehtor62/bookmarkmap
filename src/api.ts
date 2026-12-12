@@ -55,6 +55,8 @@ export interface BookmarkItem {
   firstSeenAt: number;
   locations: LocationItem[];
   health: Health | null;
+  /** What the page says it is about (read during the link check). */
+  summary: string | null;
 }
 
 export interface Settings {
@@ -76,6 +78,45 @@ export interface CheckFinished {
   tally: CheckTally;
   cancelled: boolean;
   error: string | null;
+}
+
+export interface UnderstandStatus {
+  modelInstalled: boolean;
+  /** Size of the one-time AI model download. */
+  downloadBytes: number;
+  /** Bookmarks the AI has worked out the meaning of. */
+  understood: number;
+  /** New or changed bookmarks still to do. */
+  pending: number;
+  running: boolean;
+}
+
+export type UnderstandPhase = "download" | "understand";
+
+export interface UnderstandProgress {
+  phase: UnderstandPhase;
+  /** Bytes for the download, bookmarks otherwise. */
+  done: number;
+  total: number;
+}
+
+export interface UnderstandFinished extends UnderstandProgress {
+  cancelled: boolean;
+  error: string | null;
+}
+
+export interface MeaningMatch {
+  id: number;
+  /** 1 = same meaning. */
+  score: number;
+}
+
+export function onUnderstandProgress(handler: (p: UnderstandProgress) => void): Promise<UnlistenFn> {
+  return listen<UnderstandProgress>("understand-progress", (e) => handler(e.payload));
+}
+
+export function onUnderstandFinished(handler: (f: UnderstandFinished) => void): Promise<UnlistenFn> {
+  return listen<UnderstandFinished>("understand-finished", (e) => handler(e.payload));
 }
 
 export function onCheckProgress(handler: (t: CheckTally) => void): Promise<UnlistenFn> {
@@ -100,4 +141,10 @@ export const api = {
   startLinkCheck: (recheckAll: boolean) => invoke<number>("start_link_check", { recheckAll }),
   cancelLinkCheck: () => invoke<void>("cancel_link_check"),
   linkCheckRunning: () => invoke<boolean>("link_check_running"),
+  understandingStatus: () => invoke<UnderstandStatus>("understanding_status"),
+  /** Downloads the AI model first if needed: only call after the user agreed. */
+  startUnderstanding: () => invoke<void>("start_understanding"),
+  cancelUnderstanding: () => invoke<void>("cancel_understanding"),
+  searchByMeaning: (query: string, limit: number) =>
+    invoke<MeaningMatch[]>("search_by_meaning", { query, limit }),
 };

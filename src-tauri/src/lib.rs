@@ -3,6 +3,7 @@ mod library;
 mod linkcheck;
 mod normalize;
 mod sources;
+mod understand;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -16,6 +17,7 @@ use tauri::{Emitter, Manager, State};
 use db::Db;
 use library::{BookmarkItem, ScanReport, Settings, SourceInfo, SourceReport};
 use linkcheck::run::{LinkCheckState, FINISHED_EVENT};
+use understand::UnderstandState;
 
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
@@ -149,6 +151,44 @@ fn link_check_running(checks: State<'_, LinkCheckState>) -> bool {
     checks.running.load(Ordering::SeqCst)
 }
 
+
+#[tauri::command(async)]
+fn understanding_status(db: State<'_, Db>, ai: State<'_, UnderstandState>) -> Result<understand::Status, String> {
+    with_db(&db, |conn| ai.status(conn))
+}
+
+/// Downloads the AI model if needed (the UI asks first), then works out
+/// what new or changed bookmarks are about.
+#[tauri::command]
+fn start_understanding(app: tauri::AppHandle, ai: State<'_, UnderstandState>) -> Result<(), String> {
+    if ai.running.swap(true, Ordering::SeqCst) {
+        return Err("The AI is already working.".into());
+    }
+    ai.cancel.store(false, Ordering::SeqCst);
+    let cancel = ai.cancel.clone();
+    tauri::async_runtime::spawn(async move {
+        let finished = understand::run(app.clone(), cancel).await;
+        app.state::<UnderstandState>().running.store(false, Ordering::SeqCst);
+        let _ = app.emit(understand::FINISHED_EVENT, finished);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_understanding(ai: State<'_, UnderstandState>) {
+    ai.cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command(async)]
+fn search_by_meaning(
+    db: State<'_, Db>,
+    ai: State<'_, UnderstandState>,
+    query: String,
+    limit: usize,
+) -> Result<Vec<understand::Match>, String> {
+    ai.search(&db, &query, limit.min(1000))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -162,6 +202,15 @@ pub fn run() {
             let conn = db::open(&data_dir.join("bookmarkmap.db"))?;
             app.manage(Db(Mutex::new(conn)));
             app.manage(LinkCheckState::default());
+            app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
+            // Free the AI model's memory when it has been idle for a while.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    handle.state::<UnderstandState>().unload_if_idle();
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -177,6 +226,10 @@ pub fn run() {
             start_link_check,
             cancel_link_check,
             link_check_running,
+            understanding_status,
+            start_understanding,
+            cancel_understanding,
+            search_by_meaning,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BookmarkMap");

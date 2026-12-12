@@ -35,3 +35,8 @@ export function yearOf(timestamp: number): number {
 export function formatFolder(path: string): string {
   return path ? path.split("/").join(" › ") : "(top level)";
 }
+
+/** "252 MB", "45 MB". */
+export function formatBytes(bytes: number): string {
+  return `${numberFormat.format(Math.round(bytes / 1_000_000))} MB`;
+}

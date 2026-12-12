@@ -52,6 +52,10 @@ pub struct Verdict {
     pub reason: Option<String>,
 }
 
+/// The reason given when a page works but shows a sign-in form instead of
+/// its content.
+pub const SIGN_IN: &str = "The page exists but needs a sign-in.";
+
 fn verdict(status: LinkStatus, reason: &str) -> Verdict {
     Verdict {
         status,
@@ -108,7 +112,7 @@ pub fn classify_failure(failure: &Failure) -> Verdict {
 pub fn classify_answer(a: &Answer) -> Verdict {
     match a.http_status {
         200..=299 => classify_page(a),
-        401 => verdict(LinkStatus::Ok, "The page exists but needs a sign-in."),
+        401 => verdict(LinkStatus::Ok, SIGN_IN),
         404 => verdict(
             LinkStatus::Dead,
             "The page was not found (error 404). If it is private and needs a sign-in, it may still work in your browser.",
@@ -146,7 +150,7 @@ fn classify_page(a: &Answer) -> Verdict {
         return verdict(LinkStatus::Ok, "");
     }
     if looks_like_sign_in(a.final_url) {
-        return verdict(LinkStatus::Ok, "The page exists but needs a sign-in.");
+        return verdict(LinkStatus::Ok, SIGN_IN);
     }
     if path_depth(a.original_url) > 0 && path_depth(a.final_url) == 0 {
         return verdict(

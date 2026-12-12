@@ -5,7 +5,7 @@ BookmarkMap is a desktop app that scans all of a user's browser bookmarks, check
 ## Principles
 
 1. **Read-only.** The app never changes the user's browser bookmarks. Cleanups are offered as an exported bookmark file the user can import.
-2. **Local and private.** All AI runs on the user's machine. Bookmarks, page text and results stay in a local database. The only network traffic is visiting the bookmarked sites themselves to check them, plus a request to wikipedia.org or cloudflare.com to tell "this link is dead" apart from "this computer is offline" (no bookmark data is sent). The archive.org lookup for dead links is an opt-in setting, because it sends those URLs to archive.org.
+2. **Local and private.** All AI runs on the user's machine. Bookmarks, page text and results stay in a local database. The only network traffic is visiting the bookmarked sites themselves to check them, plus a request to wikipedia.org or cloudflare.com to tell "this link is dead" apart from "this computer is offline" (no bookmark data is sent). The archive.org lookup for dead links is an opt-in setting, because it sends those URLs to archive.org. The AI model is downloaded once from Hugging Face, only after the user clicks to download it.
 3. **Folders don't matter.** Users keep saving bookmarks wherever they like. The map is a view on top, and folder names are only hints.
 4. **Cross-platform from day one.** Windows 11 first, but nothing in the design is tied to Windows.
 
@@ -18,10 +18,24 @@ BookmarkMap is a desktop app that scans all of a user's browser bookmarks, check
 | Frontend | **TypeScript + React** | Web UI, the same on every platform |
 | Map rendering | **Sigma.js (WebGL)** | Stays smooth with thousands of nodes; zoom and pan built in |
 | Database | **SQLite** (local file) | One file per user; caches every result so rescans are fast |
-| Text understanding | **Local embedding model** via ONNX Runtime (multilingual, e.g. `multilingual-e5-small`, about 120 MB quantized) | Turns each page into a "meaning fingerprint"; works in German, English and other languages; downloaded on first run |
+| Text understanding | **Local embedding model** `multilingual-e5-small`, run with **tract** (an ONNX engine written in Rust); 235 MB download, pinned version, checked by SHA-256 | Turns each bookmark into a "meaning fingerprint"; about 100 languages, so a German and an English page on the same topic land together; downloaded once, when the user asks for it |
 | Topic grouping | **UMAP** (map layout) + **HDBSCAN** (clusters) | Finds the number of topics on its own; leaves odd items as "unsorted" instead of forcing them into a group |
 | Topic names | **Keyword extraction (c-TF-IDF)** | Instant, no extra download; e.g. "python · django · tutorial" |
 | Nicer names and summaries (optional, later) | **Small local LLM** (about 1 GB, via llama.cpp) | Names like "Python web development"; optional because of download size and speed |
+
+### Why tract and the 16-bit model file
+
+ONNX Runtime was tried first. Its prebuilt Windows library needs an extra 18 MB `DirectML.dll` next to the app and a newer Microsoft C++ toolchain to link. tract is plain Rust: nothing extra to ship, and it builds the same way for Windows, macOS, Linux, iOS and Android.
+
+Measured with tract on a 6-core PC, 96 texts of 256 tokens each:
+
+| Model file | Download | Time | Peak memory |
+|---|---|---|---|
+| 8-bit (`model_quantized.onnx`) | 118 MB | 34 s | 535 MB |
+| 16-bit, widened to 32-bit when loaded, except the vocabulary table | 235 MB | 12 s | 681 MB |
+| 32-bit (`model.onnx`) | 470 MB | 11 s | not measured |
+
+All three give practically the same results. The 16-bit file is the chosen middle: about three times faster than the 8-bit file for twice the download. The model is unloaded from memory after five idle minutes.
 
 ### Honest trade-off of local AI
 
@@ -44,11 +58,11 @@ The app scans every profile of every browser it finds. The user can tick which o
 2. **Quick map.** Build a first map right away from titles, URLs and folder names, so the user sees something within seconds.
 3. **Check links** in the background: about 16 requests in parallel, at most 2 per website, polite timeouts. Possible results: works / redirects / parked or soft-dead / dead.
 4. **Rescue dead links.** Try shorter versions of the URL (`/blog/2015/post` → `/blog/2015` → `/blog` → the domain). If the user allowed it, also look up an archive.org copy.
-5. **Read pages.** Extract the title, description and main text.
+5. **Read pages.** Extract the title, description and the start of the visible text. This happens during the link check, from the same download, so no page is fetched twice.
 6. **Refine the map.** Compute embeddings from the page text, re-cluster, and name the topics. The map updates in place.
 7. **Cache everything.** The next scan only processes new or changed bookmarks. Links are rechecked about monthly.
 
-Rough time for 5,000 bookmarks: the quick map in seconds, link checks in 10–20 minutes, embeddings in a few minutes. A progress bar is shown and the app stays usable meanwhile.
+Rough time for 6,000 bookmarks: the quick map in seconds, link checks in about 11 minutes, embeddings in about 4 minutes from titles alone (measured) and up to about 15 minutes once page texts are read. Later runs only process new or changed bookmarks. A progress bar is shown and the app stays usable meanwhile.
 
 ## The map
 
@@ -76,7 +90,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M0 Project setup: Tauri 2 + React + TypeScript, SQLite, CI build of the Windows installer
 - [x] M1 Import: Chromium + Firefox readers, HTML import, duplicate merge, simple list view with ages
 - [x] M2 Link health: parallel checker, soft-dead detection, shorter-URL rescue, optional archive.org lookup
-- [ ] M3 Understanding: page text extraction, local embedding model (download on first run)
+- [x] M3 Understanding: page text extraction, local embedding model (downloaded when the user asks), search by meaning
 - [ ] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement
 - [ ] M5 Map UI: Sigma.js map, zoom levels, health colours, age fading, search, filters, details panel
 - [ ] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
