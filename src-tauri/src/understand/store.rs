@@ -7,21 +7,9 @@ use rusqlite::{params, Connection};
 use super::embed::DIMENSIONS;
 use super::text::{input_hash, input_text, Material};
 
-/// Every current bookmark with what is known about it.
+/// Every current bookmark with what is known about its content.
+/// Folder names are left out on purpose (see [`super::text`]).
 pub fn materials(conn: &Connection) -> rusqlite::Result<Vec<Material>> {
-    let mut folders: HashMap<i64, Vec<String>> = HashMap::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT l.bookmark_id, l.folder_path
-             FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
-             WHERE s.enabled = 1
-             ORDER BY l.bookmark_id, l.source_id, l.folder_path",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            folders.entry(r.get(0)?).or_default().push(r.get(1)?);
-        }
-    }
     let mut stmt = conn.prepare(
         "SELECT b.id, b.url, COALESCE(b.title, ''), p.title, p.description, COALESCE(p.text, '')
          FROM bookmarks b LEFT JOIN pages p ON p.bookmark_id = b.id
@@ -29,22 +17,16 @@ pub fn materials(conn: &Connection) -> rusqlite::Result<Vec<Material>> {
          ORDER BY b.id",
     )?;
     let rows = stmt.query_map([], |r| {
-        let id: i64 = r.get(0)?;
         Ok(Material {
-            id,
+            id: r.get(0)?,
             url: r.get(1)?,
             title: r.get(2)?,
-            folders: Vec::new(),
             page_title: r.get(3)?,
             description: r.get(4)?,
             page_text: r.get(5)?,
         })
     })?;
-    let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    for m in &mut items {
-        m.folders = folders.remove(&m.id).unwrap_or_default();
-    }
-    Ok(items)
+    rows.collect()
 }
 
 /// A bookmark whose fingerprint is missing or out of date.
@@ -154,7 +136,7 @@ mod tests {
         let (_d, mut conn) = setup();
         let (todo, done) = pending(&conn, "m").unwrap();
         assert_eq!((todo.len(), done), (2, 0));
-        assert!(todo[0].text.contains("Cooking"), "folder names are hints");
+        assert!(!todo[0].text.contains("Cooking"), "folder names are left out");
 
         let unit = |i: usize| (0..DIMENSIONS).map(|d| if d == i { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
         let results: Vec<_> = todo.iter().enumerate().map(|(i, p)| (p, unit(i))).collect();
@@ -164,6 +146,10 @@ mod tests {
         let stored = vectors(&conn, "m").unwrap();
         assert_eq!(stored.len(), 2);
         assert_eq!(stored.iter().find(|(id, _)| *id == 1).unwrap().1, unit(0));
+
+        // Moving it to another folder changes nothing.
+        conn.execute("UPDATE bookmark_locations SET folder_path = 'Other/Travel' WHERE bookmark_id = 1", []).unwrap();
+        assert_eq!(pending(&conn, "m").unwrap().1, 2);
 
         // A changed title, or a different model, makes it pending again.
         conn.execute("UPDATE bookmarks SET title = 'Fresh pasta' WHERE id = 1", []).unwrap();

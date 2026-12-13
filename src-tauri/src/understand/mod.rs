@@ -271,4 +271,41 @@ mod tests {
             per.as_secs_f64() * todo.len() as f64 / 60.0
         );
     }
+
+    /// Scans this computer into the database at BOOKMARKMAP_EVAL_DB and computes
+    /// every fingerprint, to try out topic grouping on real data. Prints counts only.
+    #[test]
+    #[ignore]
+    fn build_eval_database() {
+        let model_dir = std::env::var("BOOKMARKMAP_MODEL_DIR").expect("set BOOKMARKMAP_MODEL_DIR");
+        let path = std::env::var("BOOKMARKMAP_EVAL_DB").expect("set BOOKMARKMAP_EVAL_DB");
+        let mut conn = crate::db::open(std::path::Path::new(&path)).unwrap();
+        crate::library::scan(&mut conn, crate::now_ms()).unwrap();
+        update_fingerprints(&model_dir, &mut conn);
+    }
+
+    /// Brings the fingerprints in the database at BOOKMARKMAP_EVAL_DB up to
+    /// date without scanning (for a copy of the app's database). Prints counts only.
+    #[test]
+    #[ignore]
+    fn update_eval_fingerprints() {
+        let model_dir = std::env::var("BOOKMARKMAP_MODEL_DIR").expect("set BOOKMARKMAP_MODEL_DIR");
+        let path = std::env::var("BOOKMARKMAP_EVAL_DB").expect("set BOOKMARKMAP_EVAL_DB");
+        let mut conn = crate::db::open(std::path::Path::new(&path)).unwrap();
+        update_fingerprints(&model_dir, &mut conn);
+    }
+
+    fn update_fingerprints(model_dir: &str, conn: &mut rusqlite::Connection) {
+        let (mut todo, done) = store::pending(conn, MODEL_ID).unwrap();
+        todo.sort_by_key(|p| p.text.len());
+        let embedder = Embedder::load(std::path::Path::new(model_dir)).unwrap();
+        let started = Instant::now();
+        for batch in todo.chunks(BATCH_SIZE) {
+            let texts: Vec<String> = batch.iter().map(|p| p.text.clone()).collect();
+            let vectors = embedder.embed(&texts).unwrap();
+            let results: Vec<_> = batch.iter().zip(vectors).collect();
+            store::save(conn, MODEL_ID, &results, crate::now_ms()).unwrap();
+        }
+        println!("{} new fingerprints in {:?} ({done} were up to date)", todo.len(), started.elapsed());
+    }
 }

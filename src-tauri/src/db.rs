@@ -90,6 +90,63 @@ const MIGRATIONS: &[&str] = &[
         made_at     INTEGER NOT NULL   -- unix ms
     );
     "#,
+    // v5: topics found among the bookmarks, grouped into broader themes.
+    r#"
+    CREATE TABLE themes (
+        id       INTEGER PRIMARY KEY,
+        name     TEXT NOT NULL,
+        keywords TEXT NOT NULL         -- JSON list, best first
+    );
+    CREATE TABLE topics (
+        id       INTEGER PRIMARY KEY,
+        theme_id INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+        name     TEXT NOT NULL,
+        keywords TEXT NOT NULL,        -- JSON list, best first
+        centre   BLOB NOT NULL         -- average fingerprint, little-endian f32
+    );
+    CREATE TABLE topic_members (
+        bookmark_id INTEGER PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+        topic_id    INTEGER REFERENCES topics(id) ON DELETE SET NULL,  -- NULL: unsorted
+        grouped     INTEGER NOT NULL,  -- 1: part of the last full grouping, 0: added since
+        placed_at   INTEGER NOT NULL   -- unix ms
+    );
+    CREATE INDEX idx_topic_members_topic ON topic_members(topic_id);
+    "#,
+    // v6: where each bookmark sits on the map. Topics found so far were
+    // influenced by folder names, which are no longer used: start afresh.
+    r#"
+    DELETE FROM topic_members;
+    DELETE FROM topics;
+    DELETE FROM themes;
+    DELETE FROM settings WHERE key = 'topics_grouped_at';
+    ALTER TABLE topic_members ADD COLUMN x REAL NOT NULL DEFAULT 0;
+    ALTER TABLE topic_members ADD COLUMN y REAL NOT NULL DEFAULT 0;
+    "#,
+    // v7: each topic's bubble on the map. Topics saved without one are
+    // grouped afresh, so every topic gets its bubble.
+    r#"
+    DELETE FROM topic_members;
+    DELETE FROM topics;
+    DELETE FROM themes;
+    DELETE FROM settings WHERE key = 'topics_grouped_at';
+    ALTER TABLE topics ADD COLUMN x REAL NOT NULL DEFAULT 0;  -- bubble middle
+    ALTER TABLE topics ADD COLUMN y REAL NOT NULL DEFAULT 0;
+    ALTER TABLE topics ADD COLUMN r REAL NOT NULL DEFAULT 0;  -- bubble radius
+    "#,
+    // v8: translations of Chinese titles, descriptions and topic words, kept
+    // by their original text.
+    r#"
+    CREATE TABLE translations (
+        source     TEXT PRIMARY KEY,   -- the original text
+        translated TEXT NOT NULL,      -- in English
+        model      TEXT NOT NULL,      -- which model made it
+        made_at    INTEGER NOT NULL    -- unix ms
+    );
+    "#,
+    // v9: translation was taken out again; its table goes.
+    r#"
+    DROP TABLE IF EXISTS translations;
+    "#,
 ];
 
 /// The schema version this build of the app expects.
@@ -186,6 +243,32 @@ mod tests {
                 .unwrap();
         }
         assert!(matches!(open(&path), Err(DbError::TooNew { .. })));
+    }
+
+    #[test]
+    fn older_database_gets_topic_bubbles() {
+        // A database at v6, with topics saved before bubbles existed.
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (index, sql) in MIGRATIONS.iter().take(6).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", index as i64 + 1).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO themes (id, name, keywords) VALUES (1, 'Food', '[]');
+             INSERT INTO topics (id, theme_id, name, keywords, centre) VALUES (1, 1, 'pasta', '[]', x'00');
+             INSERT INTO settings (key, value) VALUES ('topics_grouped_at', '1');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        conn.prepare("SELECT id, x, y, r FROM topics").unwrap();
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM topics", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "old topics are cleared, to be grouped afresh");
+        let grouped: i64 = conn
+            .query_row("SELECT COUNT(*) FROM settings WHERE key = 'topics_grouped_at'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(grouped, 0);
     }
 
     #[test]

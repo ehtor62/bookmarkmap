@@ -10,7 +10,9 @@ Milestones **M0** (project setup) and **M1** (import) are done. **Scan** reads t
 
 Milestone **M2** (link health) is done too. **Check links** visits every bookmarked page (16 at a time, at most 2 per website) and labels it *Works*, *Moved*, *Probably gone* (error page, or sends you to the home page), *Domain for sale*, *Dead* or *Couldn't check* (blocked, timed out, server error). For broken links it tries shorter versions of the link and, if switched on, looks for an archived copy on archive.org. Links are rechecked after 30 days.
 
-Milestone **M3** (understanding) is done. While checking a link, the app also reads what the page says about itself (title, description, the start of its text) and shows it under each bookmark. An AI model that runs on this computer (`multilingual-e5-small`, about 100 languages, a one-time 252 MB download after you click to get it) turns each bookmark into a "meaning fingerprint". Search can then find bookmarks **by meaning**, in any language. Topics and the map arrive in M4–M5.
+Milestone **M3** (understanding) is done. While checking a link, the app also reads what the page says about itself (title, description, the start of its text) and shows it under each bookmark. An AI model that runs on this computer (`multilingual-e5-small`, about 100 languages, a one-time 252 MB download after you click to get it) turns each bookmark into a "meaning fingerprint". Search can then find bookmarks **by meaning**, in any language.
+
+Milestone **M4** (topics) is done, and the first part of **M5** (the map). Once the AI has understood at least 30 bookmarks, they are grouped into **topics** by what the pages are about (about 130 for 6,000 bookmarks, in about 15 seconds), and topics into up to 8 broad **themes**. Folder names are ignored, since they are often wrong. Each topic is named by the words that set it apart, like "pasta · recipe · Food". The sidebar lists themes and topics; click one to see its bookmarks. **Map** (top bar) shows the topics as bubbles: similar topics sit close together, lines join related ones, and zooming in shows each bookmark as a dot, with bookmarks that fit two topics in between. Search and filters highlight their matches on the map. The grouping stays put: new bookmarks join the topic most of their nearest neighbours are in. Everything is regrouped when you click **Regroup all**, or by itself when more than a quarter of the bookmarks are new or changed.
 
 ## Tech
 
@@ -18,6 +20,7 @@ Milestone **M3** (understanding) is done. While checking a link, the app also re
 - React + TypeScript + Vite for the UI
 - SQLite (via `rusqlite`) for local storage, at `%APPDATA%\app.bookmarkmap.desktop\bookmarkmap.db` on Windows
 - [tract](https://github.com/sonos/tract) runs the AI model (pure Rust, nothing extra to install); the model is stored in `models\` next to the database
+- [umap-rs](https://github.com/wilsonzlin/umap-rs) and [hdbscan](https://github.com/tom-whitehead/hdbscan) group the bookmarks into topics
 
 ## Development
 
@@ -44,6 +47,9 @@ cargo test check_sample_of_this_computer -- --ignored --nocapture   # checks 200
 $env:BOOKMARKMAP_MODEL_DIR = "$env:APPDATA\app.bookmarkmap.desktop\models\multilingual-e5-small"
 cargo test model_groups_by_meaning -- --ignored --nocapture
 cargo test understand_sample_of_this_computer -- --ignored --nocapture
+$env:BOOKMARKMAP_EVAL_DB = "C:\temp\eval.db"   # a separate test database, never the app's own
+cargo test build_eval_database -- --ignored --nocapture        # scans this computer into it and understands everything
+cargo test group_this_computers_bookmarks -- --ignored --nocapture
 ```
 
 ## Project layout
@@ -66,6 +72,12 @@ src-tauri/src/       backend (Rust)
     text.rs          the text the model reads for each bookmark
     store.rs         which bookmarks need (re)doing; saving fingerprints
     mod.rs           background run, search by meaning
+  topics/            grouping bookmarks into topics and themes
+    group.rs         neighbours, UMAP + HDBSCAN, joining by neighbours, themes (Ward)
+    layout.rs        the map: bubbles placed by similarity, bookmarks inside them
+    names.rs         naming topics by their most telling words (c-TF-IDF)
+    store.rs         saving topics; placing new bookmarks; map data
+    mod.rs           background run, keeping topics stable
   sources/           finding browser profiles and reading their bookmarks
     chromium.rs      Edge, Chrome, Brave, Opera, Vivaldi (JSON "Bookmarks" file)
     firefox.rs       Firefox and forks (places.sqlite)

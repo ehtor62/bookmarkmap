@@ -1,12 +1,15 @@
 //! The text the AI model reads for each bookmark.
 //!
-//! Folder names are only hints: the user's own title and what the page says
-//! about itself come first. The model only reads the first few hundred
-//! words, so the most telling parts go first.
+//! Only what a bookmark is about counts: its title, what the page says about
+//! itself, and words from its address. Folder names are left out on purpose:
+//! they are often old, wrong or "New folder", and topics should follow the
+//! content, not how things were once filed. The model only reads the first
+//! few hundred words, so the most telling parts go first.
 
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use crate::linkcheck::page::{shorten, strip_clutter};
 use crate::normalize;
 
 /// Everything known about one bookmark that says what it is about.
@@ -15,8 +18,6 @@ pub struct Material {
     pub id: i64,
     pub url: String,
     pub title: String,
-    /// Folder paths like `Bookmarks bar/Recipes/Italian`.
-    pub folders: Vec<String>,
     pub page_title: Option<String>,
     pub description: Option<String>,
     pub page_text: String,
@@ -24,7 +25,11 @@ pub struct Material {
 
 /// More than the model reads (about 256 tokens), so nothing useful is cut early.
 const MAX_INPUT_CHARS: usize = 1200;
-const MAX_FOLDER_HINTS: usize = 6;
+/// How much of the page's own text is used. Less when the page describes
+/// itself: the title and description say best what a page is about, and a
+/// long body text makes very different pages look alike.
+const BODY_WITH_DESCRIPTION: usize = 250;
+const BODY_ALONE: usize = 600;
 const MAX_PATH_WORDS: usize = 8;
 
 pub fn input_text(m: &Material) -> String {
@@ -42,10 +47,11 @@ pub fn input_text(m: &Material) -> String {
         add(&m.title);
     }
     add(m.page_title.as_deref().unwrap_or(""));
-    add(m.description.as_deref().unwrap_or(""));
-    add(&folder_hints(&m.folders).join(", "));
+    let description = strip_clutter(m.description.as_deref().unwrap_or(""));
+    add(&description);
     add(&site_words(&m.url));
-    add(&m.page_text);
+    let body = if description.is_empty() { BODY_ALONE } else { BODY_WITH_DESCRIPTION };
+    add(&shorten(&strip_clutter(&m.page_text), body));
 
     let text = parts.join("\n");
     match text.char_indices().nth(MAX_INPUT_CHARS) {
@@ -61,34 +67,6 @@ pub fn input_hash(text: &str) -> String {
         .take(16)
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// Top-level containers every browser has; they say nothing about the topic.
-fn is_root_container(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    [
-        "bookmark", "lesezeichen", "favorit", "favourite", "favoris", "marque-pages", "segnalibri",
-        "marcadores", "speed dial", "schnellwahl",
-    ]
-    .iter()
-    .any(|w| lower.contains(w))
-}
-
-fn folder_hints(paths: &[String]) -> Vec<String> {
-    let mut hints: Vec<String> = Vec::new();
-    for path in paths {
-        for (i, name) in path.split('/').enumerate() {
-            let name = name.trim();
-            if name.is_empty() || (i == 0 && is_root_container(name)) {
-                continue;
-            }
-            if !hints.iter().any(|h| h.eq_ignore_ascii_case(name)) {
-                hints.push(name.to_string());
-            }
-        }
-    }
-    hints.truncate(MAX_FOLDER_HINTS);
-    hints
 }
 
 /// The site's name plus readable words from the address:
@@ -117,7 +95,6 @@ mod tests {
             id: 1,
             url: "https://www.example.com/recipes/fresh-pasta-2019.html".into(),
             title: "Pasta".into(),
-            folders: vec!["Bookmarks bar/Cooking/Italian".into(), "Other bookmarks/Cooking".into()],
             page_title: Some("Fresh Pasta – Example Kitchen".into()),
             description: Some("Make pasta by hand.".into()),
             page_text: "Mix flour and eggs.".into(),
@@ -128,30 +105,36 @@ mod tests {
     fn puts_the_most_telling_parts_first() {
         assert_eq!(
             input_text(&material()),
-            "Pasta\nFresh Pasta – Example Kitchen\nMake pasta by hand.\nCooking, Italian\n\
+            "Pasta\nFresh Pasta – Example Kitchen\nMake pasta by hand.\n\
              example.com recipes fresh pasta\nMix flour and eggs."
         );
     }
 
     #[test]
-    fn skips_repeats_links_as_titles_and_root_folders() {
+    fn skips_repeats_and_links_as_titles() {
         let m = Material {
             url: "https://site.example/".into(),
             title: "https://site.example/".into(),
-            folders: vec!["Lesezeichenleiste".into(), "Favorites bar/Work".into()],
             page_title: Some("Site".into()),
             ..Material::default()
         };
-        assert_eq!(input_text(&m), "Site\nWork\nsite.example");
+        assert_eq!(input_text(&m), "Site\nsite.example");
     }
 
     #[test]
     fn long_input_is_cut_and_hash_follows_the_text() {
         let m = Material {
+            title: "title ".repeat(300),
             page_text: "word ".repeat(1000),
             ..material()
         };
         assert_eq!(input_text(&m).chars().count(), MAX_INPUT_CHARS);
+        // The page's own text counts for less when there is a description.
+        let body = |description: Option<&str>| {
+            let m = Material { description: description.map(String::from), page_text: "word ".repeat(1000), ..material() };
+            input_text(&m).matches("word").count()
+        };
+        assert!(body(Some("A page about pasta")) * 2 < body(None));
         assert_eq!(input_hash("a"), input_hash("a"));
         assert_ne!(input_hash("a"), input_hash("b"));
         assert_eq!(input_hash("a").len(), 32);

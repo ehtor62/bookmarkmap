@@ -59,6 +59,8 @@ export interface BookmarkItem {
   health: Health | null;
   /** What the page says it is about (read during the link check). */
   summary: string | null;
+  /** The topic it was grouped into; null if not in a topic (yet). */
+  topicId: number | null;
 }
 
 export interface Settings {
@@ -121,6 +123,75 @@ export function onUnderstandFinished(handler: (f: UnderstandFinished) => void): 
   return listen<UnderstandFinished>("understand-finished", (e) => handler(e.payload));
 }
 
+export interface TopicInfo {
+  id: number;
+  name: string;
+  keywords: string[];
+}
+
+export interface ThemeInfo {
+  id: number;
+  name: string;
+  keywords: string[];
+  topics: TopicInfo[];
+}
+
+export interface TopicsOverview {
+  themes: ThemeInfo[];
+  /** When everything was last grouped; null if never. */
+  groupedAt: number | null;
+  /** Bookmarks placed into the existing topics since then. */
+  addedSince: number;
+  understood: number;
+  minBookmarks: number;
+  running: boolean;
+}
+
+export interface TopicsUpdated {
+  what: "grouped" | "placed" | "nothing";
+  error: string | null;
+}
+
+/** A topic on the map: a bubble, sized by its bookmarks. */
+export interface MapTopic {
+  id: number;
+  themeId: number;
+  name: string;
+  keywords: string[];
+  x: number;
+  y: number;
+  r: number;
+  count: number;
+}
+
+/** A line between two topics with similar content; strength 0 to 1. */
+export interface MapLink {
+  a: number;
+  b: number;
+  strength: number;
+}
+
+/** Where one bookmark sits on the map. */
+export interface MapPoint {
+  id: number;
+  topicId: number | null;
+  x: number;
+  y: number;
+}
+
+export interface MapData {
+  /** Coordinates run from 0 to this. */
+  size: number;
+  themes: ThemeInfo[];
+  topics: MapTopic[];
+  links: MapLink[];
+  points: MapPoint[];
+}
+
+export function onTopicsUpdated(handler: (u: TopicsUpdated) => void): Promise<UnlistenFn> {
+  return listen<TopicsUpdated>("topics-updated", (e) => handler(e.payload));
+}
+
 export function onCheckProgress(handler: (t: CheckTally) => void): Promise<UnlistenFn> {
   return listen<CheckTally>("link-check-progress", (e) => handler(e.payload));
 }
@@ -149,4 +220,8 @@ export const api = {
   cancelUnderstanding: () => invoke<void>("cancel_understanding"),
   searchByMeaning: (query: string, limit: number) =>
     invoke<MeaningMatch[]>("search_by_meaning", { query, limit }),
+  topicsOverview: () => invoke<TopicsOverview>("topics_overview"),
+  /** Groups everything afresh; the result arrives as a "topics-updated" event. */
+  regroupTopics: () => invoke<void>("regroup_topics"),
+  topicMap: () => invoke<MapData>("topic_map"),
 };

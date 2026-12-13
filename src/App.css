@@ -19,6 +19,16 @@
   --warn-bg: #fdf0dc;
   --bad: #b3261e;
   --bad-bg: #fbe4e2;
+  /* Map: one colour per theme, in this fixed order (checked for colour blindness). */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-other: #8a8f98;
 
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 14px;
@@ -49,6 +59,15 @@
     --warn-bg: #3a2c18;
     --bad: #f28b82;
     --bad-bg: #3d2120;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
+    --series-other: #7d8590;
   }
 }
 
@@ -477,10 +496,149 @@ button:disabled {
 .cell-place {
   min-width: 0;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.place-line {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
   white-space: nowrap;
+}
+
+/* The topic a bookmark was grouped into; click to see the whole topic. */
+.topic-tag {
+  max-width: 100%;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: var(--info-bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-tag:hover {
+  text-decoration: underline;
+}
+
+/* Topics in the sidebar */
+
+.themes,
+.themes .topics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.themes {
+  margin-bottom: 12px;
+}
+
+.themes .topics {
+  margin: 2px 0 6px 20px;
+}
+
+.topic-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.disclosure {
+  flex-shrink: 0;
+  width: 16px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.topic-name {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topic-name.theme {
+  font-size: 13px;
+}
+
+.topic-name.unsorted {
+  color: var(--muted);
+}
+
+.topic-name:hover {
+  background: var(--surface-2);
+}
+
+.topic-name.selected {
+  background: var(--info-bg);
+  color: var(--accent);
+}
+
+.topic-line .count {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* The topic filter shown above the bookmark list */
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 40%;
+  margin-right: 10px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: var(--info-bg);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.filter-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A progress bar for work of unknown length */
+.progress-fill.unknown {
+  width: 30%;
+  animation: sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
 }
 
 .badge,
@@ -533,4 +691,249 @@ button:disabled {
 .empty-search {
   padding: 24px;
   text-align: center;
+}
+
+/* List / Map switch */
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.view-switch button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 5px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.view-switch button.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.view-switch button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Map */
+.main.map-mode {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.map-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.swatch.dot {
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+}
+
+.map-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.map-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.map-canvas.pointing {
+  cursor: pointer;
+}
+
+.map-canvas:active {
+  cursor: grabbing;
+}
+
+.map-canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.map-tip {
+  position: absolute;
+  max-width: 270px;
+  padding: 7px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.map-tip-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.map-tip-sub {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.map-zoom {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 4px;
+}
+
+.map-zoom button {
+  min-width: 30px;
+}
+
+.map-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 6px;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  pointer-events: none;
+}
+
+.map-panel {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+  z-index: 3;
+}
+
+.map-panel > button.compact {
+  align-self: flex-start;
+}
+
+.map-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.map-panel-head .swatch {
+  margin-top: 5px;
+}
+
+.map-panel-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.map-panel-words {
+  margin: 0;
+}
+
+.map-panel-related {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.map-panel-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+
+.map-panel-list li {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.map-panel-list li.match {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 8px;
+}
+
+.map-panel-link {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-empty {
+  margin: auto;
+  max-width: 420px;
+  text-align: center;
+}
+
+.map-picked {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.map-picked-title {
+  overflow-wrap: anywhere;
 }

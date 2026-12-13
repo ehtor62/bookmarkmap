@@ -81,6 +81,8 @@ pub struct BookmarkItem {
     pub health: Option<Health>,
     /// What the page says it is about (its description, or the start of its text).
     pub summary: Option<String>,
+    /// The topic it was grouped into; `None` if unsorted or not grouped yet.
+    pub topic_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -297,10 +299,12 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
     let mut stmt = conn.prepare(
         "SELECT b.id, b.url, COALESCE(b.title, ''), b.added_at, b.first_seen_at,
                 c.status, c.http_status, c.final_url, c.reason, c.rescued_url, c.archive_url, c.checked_at,
-                COALESCE(NULLIF(p.description, ''), NULLIF(substr(p.text, 1, 400), ''))
+                COALESCE(NULLIF(p.description, ''), NULLIF(substr(p.text, 1, 400), '')),
+                t.topic_id
          FROM bookmarks b
          LEFT JOIN link_checks c ON c.bookmark_id = b.id
          LEFT JOIN pages p ON p.bookmark_id = b.id
+         LEFT JOIN topic_members t ON t.bookmark_id = b.id
          WHERE b.removed_at IS NULL",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -332,7 +336,9 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
             health,
             summary: r
                 .get::<_, Option<String>>(12)?
-                .map(|s| page::shorten(&s, SUMMARY_CHARS)),
+                .map(|s| page::shorten(&page::strip_clutter(&s), SUMMARY_CHARS))
+                .filter(|s| !s.is_empty()),
+            topic_id: r.get(13)?,
         })
     })?;
     let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;

@@ -6,7 +6,7 @@ BookmarkMap is a desktop app that scans all of a user's browser bookmarks, check
 
 1. **Read-only.** The app never changes the user's browser bookmarks. Cleanups are offered as an exported bookmark file the user can import.
 2. **Local and private.** All AI runs on the user's machine. Bookmarks, page text and results stay in a local database. The only network traffic is visiting the bookmarked sites themselves to check them, plus a request to wikipedia.org or cloudflare.com to tell "this link is dead" apart from "this computer is offline" (no bookmark data is sent). The archive.org lookup for dead links is an opt-in setting, because it sends those URLs to archive.org. The AI model is downloaded once from Hugging Face, only after the user clicks to download it.
-3. **Folders don't matter.** Users keep saving bookmarks wherever they like. The map is a view on top, and folder names are only hints.
+3. **Folders don't matter.** Users keep saving bookmarks wherever they like, and folder names are often wrong. Topics come from what the pages are about only: folder names are not used at all, neither for the AI nor for names.
 4. **Cross-platform from day one.** Windows 11 first, but nothing in the design is tied to Windows.
 
 ## Technology
@@ -16,10 +16,10 @@ BookmarkMap is a desktop app that scans all of a user's browser bookmarks, check
 | App shell | **Tauri 2** | Small installer (~10 MB, compared with ~100 MB for Electron); one codebase for Windows, macOS, Linux, iOS and Android |
 | Backend | **Rust** | Fast and safe for heavy work: reading files, checking thousands of links at once, running the AI |
 | Frontend | **TypeScript + React** | Web UI, the same on every platform |
-| Map rendering | **Sigma.js (WebGL)** | Stays smooth with thousands of nodes; zoom and pan built in |
+| Map rendering | **Canvas 2D**, drawn by the app itself | About 150 bubbles, 300 lines and 6,000 dots draw smoothly without a graph library; Sigma.js (WebGL) stays the fallback if much bigger libraries get slow |
 | Database | **SQLite** (local file) | One file per user; caches every result so rescans are fast |
 | Text understanding | **Local embedding model** `multilingual-e5-small`, run with **tract** (an ONNX engine written in Rust); 235 MB download, pinned version, checked by SHA-256 | Turns each bookmark into a "meaning fingerprint"; about 100 languages, so a German and an English page on the same topic land together; downloaded once, when the user asks for it |
-| Topic grouping | **UMAP** (map layout) + **HDBSCAN** (clusters) | Finds the number of topics on its own; leaves odd items as "unsorted" instead of forcing them into a group |
+| Topic grouping | **UMAP** (`umap-rs`) + **HDBSCAN** (`hdbscan`), themes by **Ward** merging | Finds the number of topics on its own; leaves odd items as "unsorted" instead of forcing them into a group |
 | Topic names | **Keyword extraction (c-TF-IDF)** | Instant, no extra download; e.g. "python · django · tutorial" |
 | Nicer names and summaries (optional, later) | **Small local LLM** (about 1 GB, via llama.cpp) | Names like "Python web development"; optional because of download size and speed |
 
@@ -52,10 +52,25 @@ Grouping and keyword names work well locally. Written summaries for each of thou
 
 The app scans every profile of every browser it finds. The user can tick which ones to include.
 
+## How topics are found
+
+Each bookmark's fingerprint comes from its title, the page's title and description, words from its address and the start of the page's own text: at most 250 characters of it when the page has a description, 600 when not. A long body text made very different pages look alike. Page clutter is left out: "Skip to content" links, cookie and consent notices, "please enable JavaScript", hidden text and menus (by role, class or id). Measured on a real library of 6,345 bookmarks: with the old, longer and uncleaned page text, 1 of 3 groupings put 68% of all bookmarks into one topic named "content · Skip · data"; with the cleaned, shorter text the largest topic held at most 4.5% in 13 runs. Re-reading the 2,094 changed fingerprints took about 4 minutes.
+
+1. **Neighbours.** For each bookmark, find the 15 bookmarks closest in meaning.
+2. **Squeeze.** UMAP turns the 384 numbers of each fingerprint into 5, keeping neighbours together. Grouping by density does not work in 384 dimensions: there, everything is about equally far apart (tried: only 2 groups).
+3. **Group.** HDBSCAN finds dense groups and decides how many there are. The smallest group grows slowly with the library (5 to 15 bookmarks). No topic may hold more than 5% of all bookmarks (at least 60): without that limit, HDBSCAN kept thousands of loosely related bookmarks from 3,361 websites as one topic (69% of a real library, once page texts were read), because one big group scored better than its weaker parts. Bigger groups are split into their parts. Bookmarks that fit nowhere are left "unsorted".
+4. **Join by neighbours.** An unsorted bookmark joins a topic if at least 3 of its 14 nearest neighbours are in it. This brings "unsorted" from about 30% down to about 6%.
+5. **Themes.** Topics are merged into about 1.3 × √(topics) themes (at most 8, so each has its own colour on the map) with Ward's method. Plain "average" merging was tried first and made one theme hold half of everything; Ward keeps themes of similar size.
+6. **Names.** Each topic and theme is named by its 3 most telling words (c-TF-IDF) from titles, page titles, descriptions and the start of the page text, in many languages. Common words, the website's own name and words most titles of one website share (like "YouTube") are left out.
+7. **Map layout.** Topics become bubbles (area by bookmark count). They are placed so that similar topics sit close (classical MDS, then stress majorisation on the distances between topic averages) and pushed apart until none overlap. Each topic links to its 3 most similar topics, keeping only the closest 10% of all pairs. Inside a bubble, the most typical bookmarks sit near the middle; a bookmark that is almost as close to another topic is pulled toward it, so a restaurant page lands between "food" and "travel". This part has no randomness.
+8. **Stay put.** The result is saved. New or changed bookmarks join the topic most of their nearest neighbours are in and go on the map by the same rules. Everything is regrouped when the user asks, or by itself when more than a quarter of the bookmarks are new or changed, because UMAP has some randomness: two runs agree to about 86%.
+
+Measured on 6,346 real bookmarks, from page content only: 127 topics in 8 themes, about 19% unsorted, about 14 seconds in all (debug build). With folder names as hints it was 5.8% unsorted, but folders decided too much of the grouping.
+
 ## How a scan works
 
 1. **Collect.** Read all sources, normalise URLs, merge duplicates, and remember every folder a bookmark lived in.
-2. **Quick map.** Build a first map right away from titles, URLs and folder names, so the user sees something within seconds.
+2. **Quick map.** Build a first map right away from titles and URLs, so the user sees something within seconds.
 3. **Check links** in the background: about 16 requests in parallel, at most 2 per website, polite timeouts. Possible results: works / redirects / parked or soft-dead / dead.
 4. **Rescue dead links.** Try up to three shorter versions of the URL (`/blog/2015/post` → `/blog/2015` → `/blog`), then always the home page, in the link's language if it names one (`/de`). A home-page rescue is labelled as such. Offer a web search for the bookmark's title, limited to its website if that still works (opened in the user's browser only on click). If the user allowed it, also look up an archive.org copy.
 5. **Read pages.** Extract the title, description and the start of the visible text. This happens during the link check, from the same download, so no page is fetched twice.
@@ -66,9 +81,10 @@ Rough time for 6,000 bookmarks: the quick map in seconds, link checks in about 1
 
 ## The map
 
-- Zoomed out: theme bubbles sized by bookmark count. Zoom in to see subtopics, then single bookmarks.
-- Lines connect related topics.
-- Colour shows link health; fading shows age (old bookmarks look faded).
+- Done (M5, first part): topic bubbles sized by bookmark count, coloured by theme, with theme names when zoomed out. Zoom in to see single bookmarks as dots; bookmarks in no topic show as grey dots in between.
+- Done: lines connect related topics; hovering or clicking a topic shows only its lines.
+- Done: search and filters highlight their matches on the map; clicking a bubble or dot opens a side panel with the topic's bookmarks, similar topics and "Show in list".
+- Later: colour or a ring for link health; fading shows age (old bookmarks look faded).
 - Side panel: search, filters (dead only, older than N years, browser, original folder), and bookmark details (summary, age, health, original folders, rescued URL).
 - Time slider: shows the map as it was in any year.
 - The map stays stable. New bookmarks join the nearest existing topic and are only regrouped on a full rescan, so things don't jump around.
@@ -91,8 +107,8 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M1 Import: Chromium + Firefox readers, HTML import, duplicate merge, simple list view with ages
 - [x] M2 Link health: parallel checker, soft-dead detection, shorter-URL rescue, optional archive.org lookup
 - [x] M3 Understanding: page text extraction, local embedding model (downloaded when the user asks), search by meaning
-- [ ] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement
-- [ ] M5 Map UI: Sigma.js map, zoom levels, health colours, age fading, search, filters, details panel
+- [x] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement
+- [ ] M5 Map UI: map of topics by content (done), health colours, age fading, details panel
 - [ ] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
 
 ### Phase 2: Live and smarter

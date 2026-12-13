@@ -35,6 +35,9 @@ sha2 = "0.11"
 encoding_rs = "0.8"
 tract-onnx = "0.23.11"
 tract-linalg = { version = "0.23.11", features = ["multithread-mm"] }
+umap-rs = "0.4.5"
+hdbscan = { version = "0.12", features = ["parallel"] }
+ndarray = "0.17"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

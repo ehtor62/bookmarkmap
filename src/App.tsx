@@ -7,19 +7,25 @@ import {
   CheckFinished,
   CheckTally,
   LinkStatus,
+  MapData,
   onCheckFinished,
   onCheckProgress,
+  onTopicsUpdated,
   onUnderstandFinished,
   onUnderstandProgress,
   ScanReport,
   Settings,
   SourceInfo,
+  TopicsOverview,
   UnderstandFinished,
   UnderstandProgress,
   UnderstandStatus,
 } from "./api";
 import { ageRatio, formatAge, formatBytes, formatDate, formatFolder, formatNumber, yearOf } from "./format";
 import { HEALTH_FILTERS, HealthFilter, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
+import { countTopics, filterLabel, indexTopics, matchesTopic, TopicFilter, TopicIndex } from "./topics";
+import { TopicsPanel } from "./TopicsPanel";
+import { MapView } from "./MapView";
 import "./App.css";
 
 type SortKey = "newest" | "oldest" | "title" | "site";
@@ -160,6 +166,10 @@ function App() {
   const [byMeaning, setByMeaning] = useState(false);
   const [meaning, setMeaning] = useState<{ query: string; scores: Map<number, number> } | null>(null);
   const [meaningBusy, setMeaningBusy] = useState(false);
+  const [topics, setTopics] = useState<TopicsOverview | null>(null);
+  const [topicFilter, setTopicFilter] = useState<TopicFilter | null>(null);
+  const [view, setView] = useState<"list" | "map">("list");
+  const [mapData, setMapData] = useState<MapData | null>(null);
   const deferredQuery = useDeferredValue(query);
   const lastReload = useRef(0);
   /** Runs started by the app itself only report problems, not success. */
@@ -177,6 +187,12 @@ function App() {
     setAi(status);
     setAiRunning(status.running);
     return status;
+  }, []);
+
+  const refreshTopics = useCallback(async () => {
+    const overview = await api.topicsOverview();
+    setTopics(overview);
+    return overview;
   }, []);
 
   const startUnderstanding = useCallback(
@@ -208,7 +224,63 @@ function App() {
     api.getSettings().then(setSettings).catch(() => {});
     api.linkCheckRunning().then(setChecking).catch(() => {});
     refreshAi().catch(() => {});
-  }, [reload, refreshAi]);
+    refreshTopics().catch(() => {});
+  }, [reload, refreshAi, refreshTopics]);
+
+  // On start, let the AI catch up on anything new or changed (if it is set up).
+  // If it has nothing to do but the bookmarks were never grouped (or the
+  // topics were cleared by an update), group them now.
+  useEffect(() => {
+    (async () => {
+      const status = await refreshAi();
+      if (!status.modelInstalled || status.running) return;
+      if (status.pending > 0) {
+        await startUnderstanding(true);
+        return;
+      }
+      const overview = await refreshTopics();
+      if (!overview.running && overview.groupedAt === null && overview.understood >= overview.minBookmarks) {
+        await api.regroupTopics();
+        await refreshTopics();
+      }
+    })().catch(() => {});
+  }, [refreshAi, refreshTopics, startUnderstanding]);
+
+  // The map is loaded when shown, and again whenever the topics change.
+  useEffect(() => {
+    if (view !== "map") return;
+    let current = true;
+    api
+      .topicMap()
+      .then((m) => current && setMapData(m))
+      .catch((e) => setNotice({ kind: "error", text: String(e) }));
+    return () => {
+      current = false;
+    };
+  }, [view, topics?.groupedAt, topics?.addedSince]);
+
+  // Topics are worked out in the background after the AI has understood new bookmarks.
+  useEffect(() => {
+    const sub = onTopicsUpdated((u) => {
+      if (u.error) setNotice({ kind: "error", text: u.error });
+      refreshTopics()
+        .then((overview) => {
+          if (u.what !== "nothing") reload().catch(() => {});
+          if (u.what === "grouped") {
+            setTopicFilter(null);
+            const count = overview.themes.reduce((n, t) => n + t.topics.length, 0);
+            setNotice({
+              kind: "info",
+              text: `Your bookmarks are grouped into ${formatNumber(count)} topics in ${overview.themes.length} themes. See them under Topics, or as a map (Map, at the top).`,
+            });
+          }
+        })
+        .catch(() => {});
+    });
+    return () => {
+      sub.then((un) => un());
+    };
+  }, [refreshTopics, reload]);
 
   // Live updates from the AI.
   useEffect(() => {
@@ -223,12 +295,14 @@ function App() {
       if (summary && (!quietAiRun.current || summary.kind === "error")) setNotice(summary);
       quietAiRun.current = false;
       refreshAi().catch(() => {});
+      // The app now places the new bookmarks into topics (or groups them the first time).
+      refreshTopics().catch(() => {});
     });
     return () => {
       progressSub.then((un) => un());
       finishedSub.then((un) => un());
     };
-  }, [refreshAi]);
+  }, [refreshAi, refreshTopics]);
 
   // Searching by meaning needs understood bookmarks.
   useEffect(() => {
@@ -339,6 +413,16 @@ function App() {
     });
   };
 
+  const regroup = async () => {
+    setNotice(null);
+    try {
+      await api.regroupTopics();
+      await refreshTopics();
+    } catch (e) {
+      setNotice({ kind: "error", text: String(e) });
+    }
+  };
+
   const toggleArchive = async () => {
     const next = !settings.archiveLookup;
     setSettings({ archiveLookup: next });
@@ -349,21 +433,27 @@ function App() {
 
   const meaningActive = byMeaning && meaning !== null;
 
+  const topicIndex = useMemo(() => indexTopics(topics), [topics]);
+  const topicCounts = useMemo(() => countTopics(bookmarks, topicIndex), [bookmarks, topicIndex]);
+
   const visible = useMemo(() => {
+    const inTopic = (b: BookmarkItem) => matchesTopic(b, topicFilter, topicIndex);
     if (byMeaning && meaning) {
       const score = (b: BookmarkItem) => meaning.scores.get(b.id) ?? -1;
       return bookmarks
-        .filter((b) => meaning.scores.has(b.id) && matchesHealth(b.health, healthFilter))
+        .filter((b) => meaning.scores.has(b.id) && matchesHealth(b.health, healthFilter) && inTopic(b))
         .sort((a, b) => score(b) - score(a));
     }
     const words = deferredQuery.toLowerCase().split(/\s+/).filter(Boolean);
     const matches = (b: BookmarkItem) => {
-      if (!matchesHealth(b.health, healthFilter)) return false;
+      if (!matchesHealth(b.health, healthFilter) || !inTopic(b)) return false;
       if (words.length === 0 || byMeaning) return true;
+      const topic = b.topicId !== null ? topicIndex.get(b.topicId) : undefined;
       const haystack = [
         b.title,
         b.url,
         b.summary ?? "",
+        topic ? topic.topic.keywords.join(" ") : "",
         ...b.locations.map((l) => l.folderPath),
         ...b.locations.map((l) => sourceById.get(l.sourceId)?.browserLabel ?? ""),
       ]
@@ -372,7 +462,7 @@ function App() {
       return words.every((w) => haystack.includes(w));
     };
     return bookmarks.filter(matches).sort(compare(sort));
-  }, [bookmarks, deferredQuery, sort, sourceById, healthFilter, byMeaning, meaning]);
+  }, [bookmarks, deferredQuery, sort, sourceById, healthFilter, byMeaning, meaning, topicFilter, topicIndex]);
 
   const stats = useMemo(() => {
     const oldest = bookmarks.reduce<number | null>(
@@ -389,7 +479,10 @@ function App() {
   }, [bookmarks]);
 
   const now = Date.now();
-  const filtered = deferredQuery !== "" || healthFilter !== "all";
+  const filtered = deferredQuery !== "" || healthFilter !== "all" || topicFilter !== null;
+  const bookmarkById = useMemo(() => new Map(bookmarks.map((b) => [b.id, b])), [bookmarks]);
+  /** On the map, what the search and filters find stands out. */
+  const highlight = useMemo(() => (filtered ? new Set(visible.map((b) => b.id)) : null), [filtered, visible]);
   const canSearchByMeaning = (ai?.understood ?? 0) > 0;
 
   return (
@@ -422,6 +515,20 @@ function App() {
             By meaning
           </label>
         </div>
+        <div className="view-switch" role="group" aria-label="View">
+          <button className={view === "list" ? "on" : ""} onClick={() => setView("list")} aria-pressed={view === "list"}>
+            List
+          </button>
+          <button
+            className={view === "map" ? "on" : ""}
+            onClick={() => setView("map")}
+            aria-pressed={view === "map"}
+            disabled={bookmarks.length === 0}
+            title="Your topics as a map: similar topics sit close together"
+          >
+            Map
+          </button>
+        </div>
         <button className="secondary compact" onClick={() => startCheck(false)} disabled={busy !== null || checking}>
           Check links
         </button>
@@ -451,6 +558,7 @@ function App() {
           onStop={() => api.cancelUnderstanding()}
         />
       )}
+      {topics?.running && !aiRunning &&<ProgressBar text="Grouping your bookmarks into topics…" ratio={null} />}
 
       <div className="layout">
         <aside className="sidebar">
@@ -551,9 +659,20 @@ function App() {
               </p>
             </>
           )}
+
+          <h2 className="section">Topics</h2>
+          <TopicsPanel
+            topics={topics}
+            counts={topicCounts}
+            filter={topicFilter}
+            onFilter={setTopicFilter}
+            onRegroup={regroup}
+            modelInstalled={ai?.modelInstalled ?? false}
+            disabled={busy !== null || aiRunning}
+          />
         </aside>
 
-        <main className="main">
+        <main className={`main ${view === "map" && bookmarks.length > 0 ? "map-mode" : ""}`}>
           {notice && (
             <div className={`notice ${notice.kind}`} role="status">
               <span>{notice.text}</span>
@@ -574,6 +693,14 @@ function App() {
           ) : (
             <>
               <div className="summary">
+                {topicFilter && (
+                  <span className="filter-chip">
+                    <span className="filter-chip-text">{filterLabel(topicFilter, topicIndex, topics)}</span>
+                    <button className="link" onClick={() => setTopicFilter(null)} aria-label="Show all topics">
+                      ✕
+                    </button>
+                  </span>
+                )}
                 {meaningActive ? (
                   <span>
                     {`The ${formatNumber(visible.length)} bookmarks closest in meaning to “${meaning.query}”, best first`}
@@ -603,27 +730,60 @@ function App() {
                       </option>
                     ))}
                   </select>
-                  <select
-                    aria-label="Sort"
-                    value={sort}
-                    onChange={(e) => setSort(e.currentTarget.value as SortKey)}
-                    disabled={meaningActive}
-                    title={meaningActive ? "Sorted by how closely they match" : undefined}
-                  >
-                    <option value="newest">Newest first</option>
-                    <option value="oldest">Oldest first</option>
-                    <option value="title">Title</option>
-                    <option value="site">Website</option>
-                  </select>
+                  {view === "list" && (
+                    <select
+                      aria-label="Sort"
+                      value={sort}
+                      onChange={(e) => setSort(e.currentTarget.value as SortKey)}
+                      disabled={meaningActive}
+                      title={meaningActive ? "Sorted by how closely they match" : undefined}
+                    >
+                      <option value="newest">Newest first</option>
+                      <option value="oldest">Oldest first</option>
+                      <option value="title">Title</option>
+                      <option value="site">Website</option>
+                    </select>
+                  )}
                 </div>
               </div>
 
+              {view === "map" ? (
+                mapData && mapData.topics.length > 0 ? (
+                  <MapView
+                    data={mapData}
+                    bookmarks={bookmarkById}
+                    highlight={highlight}
+                    onOpen={openLink}
+                    onShowTopic={(id) => {
+                      setTopicFilter({ kind: "topic", id });
+                      setView("list");
+                    }}
+                  />
+                ) : (
+                  <div className="map-empty muted">
+                    <p>
+                      {mapData === null
+                        ? "Loading the map…"
+                        : "The map shows your bookmarks grouped by what they are about. Group them into topics first: see Topics on the left."}
+                    </p>
+                  </div>
+                )
+              ) : (
               <div className="list" role="list">
                 {visible.map((b) => (
-                  <Row key={b.id} bookmark={b} sources={sources} sourceById={sourceById} now={now} />
+                  <Row
+                    key={b.id}
+                    bookmark={b}
+                    sources={sources}
+                    sourceById={sourceById}
+                    topicIndex={topicIndex}
+                    onTopic={(id) => setTopicFilter({ kind: "topic", id })}
+                    now={now}
+                  />
                 ))}
                 {visible.length === 0 && <p className="muted empty-search">No bookmarks match.</p>}
               </div>
+              )}
             </>
           )}
         </main>
@@ -634,9 +794,9 @@ function App() {
 
 interface ProgressBarProps {
   text: string;
-  /** 0 to 1. */
-  ratio: number;
-  onStop: () => void;
+  /** 0 to 1, or null when how far along is unknown. */
+  ratio: number | null;
+  onStop?: () => void;
 }
 
 function ProgressBar({ text, ratio, onStop }: ProgressBarProps) {
@@ -644,11 +804,17 @@ function ProgressBar({ text, ratio, onStop }: ProgressBarProps) {
     <div className="progress" role="status">
       <div className="progress-text">{text}</div>
       <div className="progress-track" aria-hidden>
-        <div className="progress-fill" style={{ width: `${Math.min(1, ratio) * 100}%` }} />
+        {ratio === null ? (
+          <div className="progress-fill unknown" />
+        ) : (
+          <div className="progress-fill" style={{ width: `${Math.min(1, ratio) * 100}%` }} />
+        )}
       </div>
-      <button className="link" onClick={onStop}>
-        Stop
-      </button>
+      {onStop && (
+        <button className="link" onClick={onStop}>
+          Stop
+        </button>
+      )}
     </div>
   );
 }
@@ -657,10 +823,13 @@ interface RowProps {
   bookmark: BookmarkItem;
   sources: SourceInfo[];
   sourceById: Map<number, SourceInfo>;
+  topicIndex: TopicIndex;
+  onTopic: (topicId: number) => void;
   now: number;
 }
 
-function Row({ bookmark: b, sources, sourceById, now }: RowProps) {
+function Row({ bookmark: b, sources, sourceById, topicIndex, onTopic, now }: RowProps) {
+  const topic = b.topicId !== null ? topicIndex.get(b.topicId)?.topic : undefined;
   const first = b.locations[0];
   const firstSource = first ? sourceById.get(first.sourceId) : undefined;
   const allPlaces = b.locations
@@ -722,14 +891,25 @@ function Row({ bookmark: b, sources, sourceById, now }: RowProps) {
           </span>
         )}
       </div>
-      <div className="cell-place" title={allPlaces}>
-        {firstSource && (
-          <>
-            <span className="badge">{sourceName(firstSource, sources)}</span>
-            <span className="folder">{formatFolder(first.folderPath)}</span>
-          </>
+      <div className="cell-place">
+        <div className="place-line" title={allPlaces}>
+          {firstSource && (
+            <>
+              <span className="badge">{sourceName(firstSource, sources)}</span>
+              <span className="folder">{formatFolder(first.folderPath)}</span>
+            </>
+          )}
+          {b.locations.length > 1 && <span className="more">+{b.locations.length - 1} more</span>}
+        </div>
+        {topic && (
+          <button
+            className="topic-tag"
+            title={`Topic: ${topic.keywords.join(", ")}\nClick to see this topic's bookmarks`}
+            onClick={() => onTopic(topic.id)}
+          >
+            {topic.name}
+          </button>
         )}
-        {b.locations.length > 1 && <span className="more">+{b.locations.length - 1} more</span>}
       </div>
       <div className="cell-health">
         {h ? (

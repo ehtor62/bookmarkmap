@@ -52,6 +52,93 @@ const INLINE: &[&str] = &[
     "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
 ];
 
+
+/// Elements that never have content or a closing tag.
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+];
+
+/// Elements around the whole page: never treated as clutter, even when a
+/// class says something like "cookie-banner-shown".
+const OUTER: &[&str] = &["html", "body", "main", "article"];
+
+/// Roles of page furniture.
+const FURNITURE_ROLES: &[&str] = &["navigation", "banner", "contentinfo", "dialog", "alertdialog", "search", "menu", "menubar"];
+
+/// Class or id words of page clutter: cookie banners, "skip to content"
+/// links and text meant only for screen readers.
+const CLUTTER_NAMES: &[&str] = &[
+    "cookie", "consent", "gdpr", "skip-link", "skiplink", "skip-to", "skip_link", "sr-only", "visually-hidden",
+    "visuallyhidden", "screen-reader", "screenreader",
+];
+
+/// Whether an element (given the inside of its opening tag) is page clutter:
+/// hidden, a menu or banner by its role, or a cookie notice or skip link by
+/// its class or id.
+fn is_clutter(inside: &str) -> bool {
+    let hidden = inside
+        .split_ascii_whitespace()
+        .skip(1)
+        .any(|w| w.trim_end_matches('/').eq_ignore_ascii_case("hidden") || w.to_ascii_lowercase().starts_with("hidden="));
+    let aria_hidden = attribute(inside, "aria-hidden").is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let role = attribute(inside, "role").is_some_and(|r| FURNITURE_ROLES.contains(&r.to_ascii_lowercase().as_str()));
+    let named = ["class", "id"].iter().filter_map(|a| attribute(inside, a)).any(|v| {
+        let v = v.to_ascii_lowercase();
+        CLUTTER_NAMES.iter().any(|c| v.contains(c))
+    });
+    hidden || aria_hidden || role || named
+}
+
+/// Phrases of "skip to content" links, which sit at the top of most pages.
+const SKIP_PHRASES: &[&str] = &[
+    "skip to main content",
+    "skip to the main content",
+    "skip to content",
+    "skip to navigation",
+    "skip to main navigation",
+    "skip to search",
+    "skip to footer",
+    "skip to main",
+    "skip navigation",
+    "skip to primary navigation",
+    "jump to content",
+    "jump to navigation",
+    "zum hauptinhalt springen",
+    "zum inhalt springen",
+    "direkt zum inhalt",
+    "zur navigation springen",
+    "zur hauptnavigation springen",
+    "aller au contenu",
+    "passer au contenu",
+    "saltar al contenido",
+    "vai al contenuto",
+    "naar inhoud springen",
+];
+
+/// Words of sentences that are about the website, not about the page:
+/// cookie notices and "please enable JavaScript".
+const CLUTTER_WORDS: &[&str] = &["cookie", "consent", "javascript", "accept all", "alle akzeptieren", "tout accepter"];
+
+/// Removes "skip to content" links, cookie notices and the like from page
+/// text. Used on text read from now on and on text already saved.
+pub fn strip_clutter(text: &str) -> String {
+    let mut out = text.to_string();
+    for phrase in SKIP_PHRASES {
+        // ASCII lowercasing keeps byte positions, so cuts line up with `out`.
+        while let Some(at) = out.to_ascii_lowercase().find(phrase) {
+            out.replace_range(at..at + phrase.len(), " ");
+        }
+    }
+    let mut kept = String::new();
+    for sentence in out.split_inclusive(['.', '!', '?', '。', '！', '？']) {
+        let lower = sentence.to_lowercase();
+        if !CLUTTER_WORDS.iter().any(|w| lower.contains(w)) {
+            kept.push_str(sentence);
+        }
+    }
+    collapse(&kept)
+}
+
 pub fn extract(html: &str) -> PageInfo {
     // ASCII lowercasing keeps byte positions identical to `html`.
     let lower = html.to_ascii_lowercase();
@@ -59,12 +146,14 @@ pub fn extract(html: &str) -> PageInfo {
     let mut og_title = None;
     let mut descriptions: [Option<String>; 3] = [None, None, None];
     let mut furniture_depth = 0usize;
+    // Inside a clutter element: its tag name and how deep in elements of that name.
+    let mut clutter: Option<(String, usize)> = None;
     let mut text = String::new();
     let mut i = 0;
 
     while i < html.len() && text.len() < MAX_TEXT_CHARS * 3 {
         let lt = lower[i..].find('<').map_or(html.len(), |p| i + p);
-        if furniture_depth == 0 {
+        if furniture_depth == 0 && clutter.is_none() {
             text.push_str(&decode_entities(&html[i..lt]));
         }
         if lt >= html.len() {
@@ -88,6 +177,21 @@ pub fn extract(html: &str) -> PageInfo {
 
         if name.is_empty() {
             continue; // `<!DOCTYPE>`, `<?xml>`, or a stray `<`
+        }
+        let opens = !closing && !inside.ends_with('/') && !VOID.contains(&name.as_str());
+        if let Some((tag, depth)) = &mut clutter {
+            if *tag == name {
+                if closing {
+                    *depth -= 1;
+                } else if opens {
+                    *depth += 1;
+                }
+                if *depth == 0 {
+                    clutter = None;
+                }
+            }
+        } else if opens && !OUTER.contains(&name.as_str()) && !RAW.contains(&name.as_str()) && is_clutter(inside) {
+            clutter = Some((name.clone(), 1));
         }
         if !closing && name == "html" {
             page.lang = attribute(inside, "lang").and_then(|l| language_code(&l));
@@ -125,14 +229,14 @@ pub fn extract(html: &str) -> PageInfo {
 
     page.title = page.title.or(og_title);
     page.description = descriptions.into_iter().flatten().next();
-    page.text = shorten(&collapse(&text), MAX_TEXT_CHARS);
+    page.text = shorten(&strip_clutter(&text), MAX_TEXT_CHARS);
     page
 }
 
 /// Plain text, e.g. a `text/plain` page.
 pub fn from_plain_text(text: &str) -> PageInfo {
     PageInfo {
-        text: shorten(&collapse(text), MAX_TEXT_CHARS),
+        text: shorten(&strip_clutter(text), MAX_TEXT_CHARS),
         ..PageInfo::default()
     }
 }
@@ -211,6 +315,25 @@ mod tests {
         assert_eq!(page.text, "unclosed");
         let page = extract("a < b and c > d");
         assert!(page.text.starts_with('a'));
+    }
+
+    #[test]
+    fn leaves_out_skip_links_cookie_banners_and_hidden_text() {
+        let page = extract(
+            r##"<body class="cookie-banner-shown"><a class="skip-link" href="#main">Skip to content</a>
+            <div id="cookie-notice"><p>We use cookies to improve your experience.</p><div><button>OK</button></div></div>
+            <span class="sr-only">Menu</span><div hidden>Old text</div><div aria-hidden="true">Icon</div>
+            <div role="navigation">Home About</div><img src="a.png"><main><h1>Fresh pasta</h1><p>Mix flour and eggs.</p></main></body>"##,
+        );
+        assert_eq!(page.text, "Fresh pasta Mix flour and eggs.");
+    }
+
+    #[test]
+    fn strips_clutter_from_saved_text() {
+        assert_eq!(strip_clutter("Skip to main content Fresh pasta. We use cookies on this site. Mix flour."), "Fresh pasta. Mix flour.");
+        assert_eq!(strip_clutter("Zum Inhalt springen Frische Pasta"), "Frische Pasta");
+        assert_eq!(strip_clutter("Please enable JavaScript to view this page."), "");
+        assert_eq!(strip_clutter("Skipping stones on a lake"), "Skipping stones on a lake");
     }
 
     #[test]

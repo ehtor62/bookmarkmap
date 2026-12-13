@@ -3,6 +3,7 @@ mod library;
 mod linkcheck;
 mod normalize;
 mod sources;
+mod topics;
 mod understand;
 
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use tauri::{Emitter, Manager, State};
 use db::Db;
 use library::{BookmarkItem, ScanReport, Settings, SourceInfo, SourceReport};
 use linkcheck::run::{LinkCheckState, FINISHED_EVENT};
+use topics::TopicsState;
 use understand::UnderstandState;
 
 pub(crate) fn now_ms() -> i64 {
@@ -170,6 +172,8 @@ fn start_understanding(app: tauri::AppHandle, ai: State<'_, UnderstandState>) ->
         let finished = understand::run(app.clone(), cancel).await;
         app.state::<UnderstandState>().running.store(false, Ordering::SeqCst);
         let _ = app.emit(understand::FINISHED_EVENT, finished);
+        // New fingerprints: place those bookmarks into topics (or group them the first time).
+        let _ = topics::start(&app, false);
     });
     Ok(())
 }
@@ -189,6 +193,24 @@ fn search_by_meaning(
     ai.search(&db, &query, limit.min(1000))
 }
 
+#[tauri::command]
+fn topics_overview(db: State<'_, Db>, state: State<'_, TopicsState>) -> Result<topics::Overview, String> {
+    with_db(&db, |conn| topics::overview(conn, state.running.load(Ordering::SeqCst)))
+}
+
+/// Everything the map shows: topics with their spots, links between similar
+/// topics, and every bookmark's spot.
+#[tauri::command(async)]
+fn topic_map(db: State<'_, Db>) -> Result<topics::store::MapData, String> {
+    with_db(&db, |conn| topics::store::map(conn))
+}
+
+/// Groups all bookmarks into topics afresh; the window hears back via an event.
+#[tauri::command]
+fn regroup_topics(app: tauri::AppHandle) -> Result<(), String> {
+    topics::start(&app, true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -203,6 +225,7 @@ pub fn run() {
             app.manage(Db(Mutex::new(conn)));
             app.manage(LinkCheckState::default());
             app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
+            app.manage(TopicsState::default());
             // Free the AI model's memory when it has been idle for a while.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -230,6 +253,9 @@ pub fn run() {
             start_understanding,
             cancel_understanding,
             search_by_meaning,
+            topics_overview,
+            regroup_topics,
+            topic_map,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BookmarkMap");
