@@ -370,6 +370,7 @@ button:disabled {
 .controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -764,6 +765,17 @@ button:disabled {
   height: 8px;
 }
 
+.swatch.dot.hollow {
+  border: 1.5px solid var(--muted);
+  background: transparent;
+  box-sizing: border-box;
+}
+
+.swatch.dot.faded {
+  background: var(--muted);
+  opacity: 0.35;
+}
+
 .map-area {
   position: relative;
   flex: 1;
@@ -816,6 +828,31 @@ button:disabled {
 .map-tip-sub {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* The time slider, top left on the map. */
+.map-time {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  width: 220px;
+  padding: 6px 10px 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.map-time input {
+  width: 100%;
+  margin: 0;
+}
+
+.map-time-ends {
+  display: flex;
+  justify-content: space-between;
 }
 
 .map-zoom {
@@ -930,8 +967,49 @@ button:disabled {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+}
+
+/* Details of a bookmark clicked on the map. */
+.map-details {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
+}
+
+.map-details-summary {
+  margin: 0 0 8px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.map-details dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.map-details dt {
+  color: var(--muted);
+}
+
+.map-details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.map-details-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+}
+
+.map-details-place + .map-details-place {
+  margin-top: 2px;
 }
 
 .map-picked-title {

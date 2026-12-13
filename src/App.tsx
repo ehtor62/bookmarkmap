@@ -23,6 +23,7 @@ import {
 } from "./api";
 import { ageRatio, formatAge, formatBytes, formatDate, formatFolder, formatNumber, yearOf } from "./format";
 import { HEALTH_FILTERS, HealthFilter, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
+import { AGE_FILTERS, AgeFilter, matchesAge } from "./filters";
 import { countTopics, filterLabel, indexTopics, matchesTopic, TopicFilter, TopicIndex } from "./topics";
 import { TopicsPanel } from "./TopicsPanel";
 import { MapView } from "./MapView";
@@ -158,6 +159,9 @@ function App() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("newest");
   const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
+  const [ageFilter, setAgeFilter] = useState<AgeFilter>("any");
+  // Only bookmarks saved in this browser profile or file (its source id).
+  const [sourceFilter, setSourceFilter] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState<CheckTally | null>(null);
   const [ai, setAi] = useState<UnderstandStatus | null>(null);
@@ -437,7 +441,11 @@ function App() {
   const topicCounts = useMemo(() => countTopics(bookmarks, topicIndex), [bookmarks, topicIndex]);
 
   const visible = useMemo(() => {
-    const inTopic = (b: BookmarkItem) => matchesTopic(b, topicFilter, topicIndex);
+    const now = Date.now();
+    const inTopic = (b: BookmarkItem) =>
+      matchesTopic(b, topicFilter, topicIndex) &&
+      matchesAge(b.addedAt, ageFilter, now) &&
+      (sourceFilter === null || b.locations.some((l) => l.sourceId === sourceFilter));
     if (byMeaning && meaning) {
       const score = (b: BookmarkItem) => meaning.scores.get(b.id) ?? -1;
       return bookmarks
@@ -462,7 +470,7 @@ function App() {
       return words.every((w) => haystack.includes(w));
     };
     return bookmarks.filter(matches).sort(compare(sort));
-  }, [bookmarks, deferredQuery, sort, sourceById, healthFilter, byMeaning, meaning, topicFilter, topicIndex]);
+  }, [bookmarks, deferredQuery, sort, sourceById, healthFilter, byMeaning, meaning, topicFilter, topicIndex, ageFilter, sourceFilter]);
 
   const stats = useMemo(() => {
     const oldest = bookmarks.reduce<number | null>(
@@ -479,7 +487,18 @@ function App() {
   }, [bookmarks]);
 
   const now = Date.now();
-  const filtered = deferredQuery !== "" || healthFilter !== "all" || topicFilter !== null;
+  const filtered =
+    deferredQuery !== "" || healthFilter !== "all" || topicFilter !== null || ageFilter !== "any" || sourceFilter !== null;
+  // Changes only with the bookmarks, so the map isn't redrawn from scratch on every render.
+  const mapNow = useMemo(() => Date.now(), [bookmarks]);
+  const placesOf = useCallback(
+    (b: BookmarkItem) =>
+      b.locations.map((l) => {
+        const s = sourceById.get(l.sourceId);
+        return `${s ? sourceName(s, sources) : "?"}: ${formatFolder(l.folderPath)}`;
+      }),
+    [sourceById, sources],
+  );
   const bookmarkById = useMemo(() => new Map(bookmarks.map((b) => [b.id, b])), [bookmarks]);
   /** On the map, what the search and filters find stands out. */
   const highlight = useMemo(() => (filtered ? new Set(visible.map((b) => b.id)) : null), [filtered, visible]);
@@ -730,6 +749,31 @@ function App() {
                       </option>
                     ))}
                   </select>
+                  <select
+                    aria-label="Filter by age"
+                    value={ageFilter}
+                    onChange={(e) => setAgeFilter(e.currentTarget.value as AgeFilter)}
+                  >
+                    {AGE_FILTERS.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                  {sources.length > 1 && (
+                    <select
+                      aria-label="Filter by browser"
+                      value={sourceFilter ?? ""}
+                      onChange={(e) => setSourceFilter(e.currentTarget.value === "" ? null : Number(e.currentTarget.value))}
+                    >
+                      <option value="">All browsers</option>
+                      {sources.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {sourceName(s, sources)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   {view === "list" && (
                     <select
                       aria-label="Sort"
@@ -758,6 +802,8 @@ function App() {
                       setTopicFilter({ kind: "topic", id });
                       setView("list");
                     }}
+                    placesOf={placesOf}
+                    now={mapNow}
                   />
                 ) : (
                   <div className="map-empty muted">

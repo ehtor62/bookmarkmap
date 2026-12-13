@@ -84,9 +84,9 @@ Rough time for 6,000 bookmarks: the quick map in seconds, link checks in about 1
 - Done (M5, first part): topic bubbles sized by bookmark count, coloured by theme, with theme names when zoomed out. Zoom in to see single bookmarks as dots; bookmarks in no topic show as grey dots in between.
 - Done: lines connect related topics; hovering or clicking a topic shows only its lines.
 - Done: search and filters highlight their matches on the map; clicking a bubble or dot opens a side panel with the topic's bookmarks, similar topics and "Show in list".
-- Later: colour or a ring for link health; fading shows age (old bookmarks look faded).
-- Side panel: search, filters (dead only, older than N years, browser, original folder), and bookmark details (summary, age, health, original folders, rescued URL).
-- Time slider: shows the map as it was in any year.
+- Done: broken links (dead, probably gone, domain for sale) are hollow rings, so health is shown by shape, not by another colour on top of the theme colours. Old bookmarks are fainter: from full strength when new down to 35% at 15 years or more, the same scale as the age bar in the list. Topic tooltips count broken links.
+- Done: filters for link health, age (saved in the last year, older than 1, 3, 5 or 10 years) and browser apply to the list and the map alike; search also finds original folder names. Clicking a bookmark shows its details: summary, when it was saved, link health with the reason, links to the new address, a shorter working link or an archived copy, and every browser folder it is saved in.
+- Done: a time slider shows the map as it was at the end of any year since the oldest bookmark; topics with no bookmarks yet fade out. Bookmarks without a date only show for "now".
 - The map stays stable. New bookmarks join the nearest existing topic and are only regrouped on a full rescan, so things don't jump around.
 
 ## New bookmarks
@@ -108,7 +108,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M2 Link health: parallel checker, soft-dead detection, shorter-URL rescue, optional archive.org lookup
 - [x] M3 Understanding: page text extraction, local embedding model (downloaded when the user asks), search by meaning
 - [x] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement
-- [ ] M5 Map UI: map of topics by content (done), health colours, age fading, details panel
+- [x] M5 Map UI: map of topics by content, broken links, age fading, details panel, filters, time slider
 - [ ] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
 
 ### Phase 2: Live and smarter

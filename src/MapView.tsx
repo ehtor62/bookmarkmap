@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkItem, MapData, MapPoint, MapTopic } from "./api";
-import { formatNumber } from "./format";
+import { ageRatio, formatAge, formatDate, formatNumber, yearOf } from "./format";
+import { matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 
 interface MapViewProps {
   data: MapData;
@@ -10,6 +11,9 @@ interface MapViewProps {
   onOpen: (url: string) => void;
   /** Shows a topic's bookmarks in the list. */
   onShowTopic: (id: number) => void;
+  /** Where a bookmark is saved: "Chrome: Bookmarks bar › Recipes", one per place. */
+  placesOf: (b: BookmarkItem) => string[];
+  now: number;
 }
 
 /** Themes beyond this many share the grey of "other" (the app makes at most 8). */
@@ -26,6 +30,8 @@ const PADDING = 28;
 const MAX_ZOOM = 60;
 /** Bookmarks listed in the side panel; the rest are in the list view. */
 const PANEL_LIMIT = 150;
+/** How faint the oldest bookmarks get (15 years or more; see `ageRatio`). */
+const OLDEST_ALPHA = 0.35;
 
 interface View {
   k: number;
@@ -55,7 +61,7 @@ function readColours(el: HTMLElement): Colours {
   };
 }
 
-export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: MapViewProps) {
+export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic, placesOf, now }: MapViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ k: 1, tx: 0, ty: 0 });
@@ -70,6 +76,8 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
   // A bookmark clicked on the map: shown at the top of the side panel.
   const [picked, setPicked] = useState<number | null>(null);
   const [hoverTheme, setHoverTheme] = useState<number | null>(null);
+  // The time slider: show only bookmarks saved by the end of this year (null: all).
+  const [untilYear, setUntilYear] = useState<number | null>(null);
 
   const topicById = useMemo(() => new Map(data.topics.map((t) => [t.id, t])), [data]);
   const themeById = useMemo(() => new Map(data.themes.map((t) => [t.id, t])), [data]);
@@ -81,6 +89,47 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
     },
     [colours],
   );
+  /** How each bookmark looks: broken links hollow, old ones faded. */
+  const look = useMemo(() => {
+    const by = new Map<number, { broken: boolean; alpha: number; year: number | null }>();
+    for (const p of data.points) {
+      const b = bookmarks.get(p.id);
+      const added = b?.addedAt ?? null;
+      by.set(p.id, {
+        broken: matchesHealth(b?.health ?? null, "problems"),
+        alpha: added === null ? 1 : 1 - (1 - OLDEST_ALPHA) * ageRatio(added, now),
+        year: added === null ? null : yearOf(added),
+      });
+    }
+    return by;
+  }, [data, bookmarks, now]);
+  const years = useMemo(() => {
+    let first = Infinity;
+    for (const l of look.values()) if (l.year !== null) first = Math.min(first, l.year);
+    return Number.isFinite(first) ? { first, last: yearOf(now) } : null;
+  }, [look, now]);
+  /** Whether a bookmark was saved by the slider's year (bookmarks without a date only show for "all"). */
+  const inTime = useCallback(
+    (id: number) => {
+      if (untilYear === null) return true;
+      const year = look.get(id)?.year ?? null;
+      return year !== null && year <= untilYear;
+    },
+    [look, untilYear],
+  );
+  /** Bookmarks per topic at the slider's year (null: all of them). */
+  const countThen = useMemo(() => {
+    if (untilYear === null) return null;
+    const by = new Map<number | null, number>();
+    for (const p of data.points) if (inTime(p.id)) by.set(p.topicId, (by.get(p.topicId) ?? 0) + 1);
+    return by;
+  }, [data, inTime, untilYear]);
+  const brokenIn = useMemo(() => {
+    const by = new Map<number | null, number>();
+    for (const p of data.points) if (look.get(p.id)?.broken) by.set(p.topicId, (by.get(p.topicId) ?? 0) + 1);
+    return by;
+  }, [data, look]);
+
   const pointsByTopic = useMemo(() => {
     const by = new Map<number | null, MapPoint[]>();
     for (const p of data.points) {
@@ -178,6 +227,7 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
     const focus = hoverTopic ?? selected;
     const dimmed = (t: MapTopic) =>
       (hoverTheme !== null && t.themeId !== hoverTheme) ||
+      (countThen !== null && !countThen.get(t.id)) ||
       (highlightedTopics !== null && !highlightedTopics.has(t.id));
 
     // Lines between topics with similar content.
@@ -221,15 +271,25 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
     }
 
     // Bookmarks, once there is room for them (matches always show).
-    const dot = (p: MapPoint, colour: string, radius: number) => {
+    // Broken links are hollow rings; old bookmarks are fainter.
+    const dot = (p: MapPoint, colour: string, radius: number, alpha = 1, fade = true) => {
       const x = sx(p.x), y = sy(p.y);
       if (x < -radius || y < -radius || x > size.w + radius || y > size.h + radius) return;
+      const l = look.get(p.id);
+      ctx.globalAlpha = alpha * (fade ? (l?.alpha ?? 1) : 1);
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = colour;
-      ctx.fill();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = colours.surface;
+      if (l?.broken) {
+        ctx.fillStyle = colours.surface;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = colour;
+      } else {
+        ctx.fillStyle = colour;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = colours.surface;
+      }
       ctx.stroke();
     };
     ctx.globalAlpha = 1;
@@ -240,16 +300,14 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
       const colour = topic ? colourOf(topic.themeId) : colours.muted;
       for (const p of points) {
         const match = highlight?.has(p.id) ?? false;
-        if (match) continue;
-        if (!shown) continue;
-        ctx.globalAlpha = highlight || (topic && dimmed(topic)) ? 0.3 : 1;
-        dot(p, colour, DOT_RADIUS);
+        if (match || !shown || !inTime(p.id)) continue;
+        dot(p, colour, DOT_RADIUS, highlight || (topic && dimmed(topic)) ? 0.3 : 1);
       }
     }
     ctx.globalAlpha = 1;
     if (highlight) {
       for (const p of data.points) {
-        if (!highlight.has(p.id)) continue;
+        if (!highlight.has(p.id) || !inTime(p.id)) continue;
         const topic = p.topicId === null ? null : topicById.get(p.topicId);
         dot(p, topic ? colourOf(topic.themeId) : colours.muted, DOT_RADIUS + 1);
       }
@@ -265,8 +323,8 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
     }
     if (hover?.kind === "point") {
       const topic = hover.point.topicId === null ? null : topicById.get(hover.point.topicId);
+      dot(hover.point, topic ? colourOf(topic.themeId) : colours.muted, DOT_RADIUS + 2.5, 1, false);
       ctx.globalAlpha = 1;
-      dot(hover.point, topic ? colourOf(topic.themeId) : colours.muted, DOT_RADIUS + 2.5);
       ctx.beginPath();
       ctx.arc(sx(hover.point.x), sy(hover.point.y), DOT_RADIUS + 4.5, 0, Math.PI * 2);
       ctx.strokeStyle = colours.text;
@@ -318,7 +376,7 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
       label(short(t), sx(t.x), sy(t.y), topicFont, colours.text);
     }
     ctx.globalAlpha = 1;
-  }, [colours, size, data, topicById, colourOf, pointsByTopic, highlight, highlightedTopics, hover, selected, hoverTheme, themeSpots, linked, picked]);
+  }, [colours, size, data, topicById, colourOf, pointsByTopic, highlight, highlightedTopics, hover, selected, hoverTheme, themeSpots, linked, picked, look, inTime, countThen]);
 
   const redraw = useCallback(() => {
     cancelAnimationFrame(frame.current);
@@ -336,7 +394,7 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
       for (const p of data.points) {
         const topic = p.topicId === null ? null : topicById.get(p.topicId);
         const shown = (highlight?.has(p.id) ?? false) || (topic ? topic.r * k >= DOTS_FROM : looseShown);
-        if (!shown) continue;
+        if (!shown || !inTime(p.id)) continue;
         const d = Math.hypot(p.x * k + tx - mx, p.y * k + ty - my);
         if (d < bestD) {
           bestD = d;
@@ -352,7 +410,7 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
       }
       return topic ? { kind: "topic", topic } : null;
     },
-    [data, topicById, highlight],
+    [data, topicById, highlight, inTime],
   );
 
   const zoomAt = useCallback(
@@ -480,6 +538,10 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
         <>
           <div className="map-tip-title">{b.title || b.url}</div>
           <div className="map-tip-sub">{b.host}</div>
+          <div className="map-tip-sub">
+            {b.health ? STATUS_LABEL[b.health.status] : "Not checked yet"}
+            {b.addedAt !== null && ` · saved ${formatAge(b.addedAt, now)}`}
+          </div>
           <div className="map-tip-sub">{topic ? topic.name : "Not in a topic"} · click for details</div>
         </>
       );
@@ -489,8 +551,14 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
       <>
         <div className="map-tip-title">{t.name}</div>
         <div className="map-tip-sub">
-          {formatNumber(t.count)} bookmarks · {themeById.get(t.themeId)?.name ?? "Theme"}
+          {countThen !== null
+            ? `${formatNumber(countThen.get(t.id) ?? 0)} of ${formatNumber(t.count)} bookmarks saved by ${untilYear}`
+            : `${formatNumber(t.count)} bookmarks`}{" "}
+          · {themeById.get(t.themeId)?.name ?? "Theme"}
         </div>
+        {(brokenIn.get(t.id) ?? 0) > 0 && (
+          <div className="map-tip-sub">{formatNumber(brokenIn.get(t.id) ?? 0)} broken links</div>
+        )}
         {t.keywords.length > 3 && <div className="map-tip-sub">Also: {t.keywords.slice(3, 8).join(", ")}</div>}
       </>
     );
@@ -516,6 +584,14 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
             Not in a topic
           </span>
         )}
+        <span className="legend-item muted" title="Dead, probably gone, or the domain is for sale">
+          <span className="swatch dot hollow" />
+          Broken link
+        </span>
+        <span className="legend-item muted" title="The older a bookmark, the fainter its dot (15 years or more: faintest)">
+          <span className="swatch dot faded" />
+          Faint: saved long ago
+        </span>
       </div>
       <div className="map-area" ref={wrapRef}>
         <canvas
@@ -546,6 +622,29 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
             {tooltip}
           </div>
         )}
+        {years && years.first < years.last && (
+          <div className="map-time">
+            <label htmlFor="map-time" className="small">
+              {untilYear === null ? "All bookmarks" : `Saved by the end of ${untilYear}`}
+            </label>
+            <input
+              id="map-time"
+              type="range"
+              min={years.first}
+              max={years.last}
+              value={untilYear ?? years.last}
+              onChange={(e) => {
+                const year = Number(e.currentTarget.value);
+                setUntilYear(year >= years.last ? null : year);
+              }}
+              aria-valuetext={untilYear === null ? "All bookmarks" : `Saved by the end of ${untilYear}`}
+            />
+            <span className="map-time-ends muted small">
+              <span>{years.first}</span>
+              <span>now</span>
+            </span>
+          </div>
+        )}
         <div className="map-zoom">
           <button className="secondary compact" onClick={() => zoomAt(size.w / 2, size.h / 2, 1.5)} aria-label="Zoom in">
             +
@@ -569,6 +668,7 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
         {(selectedTopic || pickedBookmark) && (
           <aside className="map-panel">
             {pickedBookmark && (
+              <>
               <div className="map-picked">
                 <div className="map-panel-title">
                   <strong className="map-picked-title">{pickedBookmark.title || pickedBookmark.url}</strong>
@@ -583,6 +683,8 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
                   </button>
                 )}
               </div>
+              <BookmarkDetails bookmark={pickedBookmark} places={placesOf(pickedBookmark)} now={now} onOpen={onOpen} />
+              </>
             )}
             {selectedTopic && (
             <>
@@ -639,6 +741,79 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic }: Map
           </aside>
         )}
       </div>
+    </div>
+  );
+}
+
+/** What the app knows about one bookmark: summary, age, link health, where it is saved. */
+function BookmarkDetails({
+  bookmark: b,
+  places,
+  now,
+  onOpen,
+}: {
+  bookmark: BookmarkItem;
+  places: string[];
+  now: number;
+  onOpen: (url: string) => void;
+}) {
+  const h = b.health;
+  return (
+    <div className="map-details small">
+      {b.summary && <p className="map-details-summary">{b.summary}</p>}
+      <dl>
+        <dt>Saved</dt>
+        <dd>
+          {b.addedAt !== null ? (
+            <span title={formatDate(b.addedAt)}>
+              {formatAge(b.addedAt, now)}, {formatDate(b.addedAt)}
+            </span>
+          ) : (
+            <span className="muted">Date unknown</span>
+          )}
+        </dd>
+        <dt>Link</dt>
+        <dd>
+          {h ? (
+            <>
+              <span className={`health ${STATUS_TONE[h.status]}`}>{STATUS_LABEL[h.status]}</span>
+              {h.reason && <span className="muted"> {h.reason}</span>}
+              <span className="muted"> · checked {formatAge(h.checkedAt, now)}</span>
+              <span className="map-details-links">
+                {h.status === "redirected" && h.finalUrl && (
+                  <button className="link" title={h.finalUrl} onClick={() => onOpen(h.finalUrl!)}>
+                    Open new address
+                  </button>
+                )}
+                {h.rescuedUrl && (
+                  <button className="link" title={h.rescuedUrl} onClick={() => onOpen(h.rescuedUrl!)}>
+                    {h.rescueIsHome ? "Open the website's home page" : "Try shorter link"}
+                  </button>
+                )}
+                {h.archiveUrl && (
+                  <button className="link" title={h.archiveUrl} onClick={() => onOpen(h.archiveUrl!)}>
+                    Archived copy
+                  </button>
+                )}
+              </span>
+            </>
+          ) : (
+            <span className="muted">Not checked yet</span>
+          )}
+        </dd>
+        <dt>Saved in</dt>
+        <dd>
+          {places.length > 0 ? (
+            places.map((p, i) => (
+              <div key={i} className="map-details-place">
+                {p}
+              </div>
+            ))
+          ) : (
+            <span className="muted">Unknown</span>
+          )}
+        </dd>
+      </dl>
     </div>
   );
 }
