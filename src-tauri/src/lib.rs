@@ -1,10 +1,12 @@
 mod db;
+mod export;
 mod library;
 mod linkcheck;
 mod normalize;
 mod sources;
 mod topics;
 mod understand;
+mod watch;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -72,8 +74,11 @@ fn list_sources(db: State<'_, Db>) -> Result<Vec<SourceInfo>, String> {
 }
 
 #[tauri::command(async)]
-fn scan_bookmarks(db: State<'_, Db>) -> Result<ScanReport, String> {
-    with_db(&db, |conn| library::scan(conn, now_ms()))
+fn scan_bookmarks(app: tauri::AppHandle, db: State<'_, Db>) -> Result<ScanReport, String> {
+    let report = with_db(&db, |conn| library::scan(conn, now_ms()))?;
+    // The scan may have found new browser profiles to watch.
+    let _ = watch::restart(&app);
+    Ok(report)
 }
 
 #[tauri::command(async)]
@@ -82,8 +87,10 @@ fn import_bookmark_file(db: State<'_, Db>, path: PathBuf) -> Result<SourceReport
 }
 
 #[tauri::command(async)]
-fn set_source_enabled(db: State<'_, Db>, id: i64, enabled: bool) -> Result<(), String> {
-    with_db(&db, |conn| library::set_source_enabled(conn, id, enabled, now_ms()))
+fn set_source_enabled(app: tauri::AppHandle, db: State<'_, Db>, id: i64, enabled: bool) -> Result<(), String> {
+    with_db(&db, |conn| library::set_source_enabled(conn, id, enabled, now_ms()))?;
+    let _ = watch::restart(&app);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -94,6 +101,23 @@ fn remove_file_source(db: State<'_, Db>, id: i64) -> Result<(), String> {
 #[tauri::command(async)]
 fn list_bookmarks(db: State<'_, Db>) -> Result<Vec<BookmarkItem>, String> {
     with_db(&db, |conn| library::list_bookmarks(conn))
+}
+
+#[tauri::command(async)]
+fn set_watch_browsers(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    with_db(&db, |conn| library::set_watch_browsers(conn, enabled))?;
+    watch::restart(&app)
+}
+
+#[tauri::command(async)]
+fn set_recheck_days(db: State<'_, Db>, days: i64) -> Result<(), String> {
+    with_db(&db, |conn| library::set_recheck_days(conn, days))
+}
+
+/// Writes a cleaned bookmark file to `path` (the UI asks where).
+#[tauri::command(async)]
+fn export_bookmarks(db: State<'_, Db>, path: PathBuf, options: export::ExportOptions) -> Result<export::ExportReport, String> {
+    with_db(&db, |conn| export::export(conn, &path, &options))
 }
 
 #[tauri::command(async)]
@@ -226,6 +250,10 @@ pub fn run() {
             app.manage(LinkCheckState::default());
             app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
             app.manage(TopicsState::default());
+            app.manage(watch::WatchState::default());
+            if let Err(e) = watch::restart(app.handle()) {
+                eprintln!("Could not watch the browsers' bookmark files: {e}");
+            }
             // Free the AI model's memory when it has been idle for a while.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -246,6 +274,9 @@ pub fn run() {
             list_bookmarks,
             get_settings,
             set_archive_lookup,
+            set_watch_browsers,
+            set_recheck_days,
+            export_bookmarks,
             start_link_check,
             cancel_link_check,
             link_check_running,

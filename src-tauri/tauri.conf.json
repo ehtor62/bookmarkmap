@@ -27,6 +27,13 @@
     "active": true,
     "targets": "all",
     "shortDescription": "See all your bookmarks as a map of topics",
+    "longDescription": "Reads the bookmarks of all your browsers, finds dead links and rescues them, works out what each bookmark is about with AI that runs on your computer, and shows everything as a map of topics. Your browsers' bookmarks are only read, never changed.",
+    "category": "Productivity",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

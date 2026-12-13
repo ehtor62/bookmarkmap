@@ -65,6 +65,26 @@ export interface BookmarkItem {
 
 export interface Settings {
   archiveLookup: boolean;
+  /** Notice changes to the browsers' bookmark files while the app runs. */
+  watchBrowsers: boolean;
+  /** Links are checked again after this many days. */
+  recheckDays: number;
+}
+
+export interface AppStatus {
+  version: string;
+  databasePath: string;
+  schemaVersion: number;
+  bookmarkCount: number;
+}
+
+/** The browsers' bookmark files changed and were read again. */
+export interface BookmarksChanged {
+  newBookmarks: number;
+}
+
+export function onBookmarksChanged(handler: (c: BookmarksChanged) => void): Promise<UnlistenFn> {
+  return listen<BookmarksChanged>("bookmarks-changed", (e) => handler(e.payload));
 }
 
 export interface CheckTally {
@@ -188,6 +208,22 @@ export interface MapData {
   points: MapPoint[];
 }
 
+export type ExportArrange = "folders" | "topics";
+
+export interface ExportOptions {
+  arrange: ExportArrange;
+  leaveOutBroken: boolean;
+  useNewAddresses: boolean;
+  /** Only these bookmarks; null for all. */
+  ids: number[] | null;
+}
+
+export interface ExportReport {
+  exported: number;
+  leftOutBroken: number;
+  newAddresses: number;
+}
+
 export function onTopicsUpdated(handler: (u: TopicsUpdated) => void): Promise<UnlistenFn> {
   return listen<TopicsUpdated>("topics-updated", (e) => handler(e.payload));
 }
@@ -209,7 +245,12 @@ export const api = {
   removeFileSource: (id: number) => invoke<void>("remove_file_source", { id }),
   listBookmarks: () => invoke<BookmarkItem[]>("list_bookmarks"),
   getSettings: () => invoke<Settings>("get_settings"),
+  appStatus: () => invoke<AppStatus>("app_status"),
   setArchiveLookup: (enabled: boolean) => invoke<void>("set_archive_lookup", { enabled }),
+  setWatchBrowsers: (enabled: boolean) => invoke<void>("set_watch_browsers", { enabled }),
+  setRecheckDays: (days: number) => invoke<void>("set_recheck_days", { days }),
+  /** Writes a cleaned bookmark file to `path`, which the user picked. */
+  exportBookmarks: (path: string, options: ExportOptions) => invoke<ExportReport>("export_bookmarks", { path, options }),
   /** Returns how many links will be checked. */
   startLinkCheck: (recheckAll: boolean) => invoke<number>("start_link_check", { recheckAll }),
   cancelLinkCheck: () => invoke<void>("cancel_link_check"),

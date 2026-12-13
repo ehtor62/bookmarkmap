@@ -1,0 +1,56 @@
+name: Release
+
+# Runs when a version tag like v0.2.0 is pushed. Builds the Windows
+# installers and attaches them to a draft GitHub release, which stays
+# private until it is published by hand on GitHub.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS and Linux join here in phase 3.
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Backend tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build installers and attach them to a draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: BookmarkMap ${{ github.ref_name }}
+          releaseBody: |
+            Windows installers: the .exe installs for your user only (no administrator rights needed); the .msi installs for everyone on the computer.
+            The installers are not signed yet, so Windows SmartScreen may warn before the first start ("More info" › "Run anyway").
+          releaseDraft: true
+          prerelease: false

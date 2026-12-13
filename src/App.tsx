@@ -12,6 +12,7 @@ import {
   onCheckProgress,
   onTopicsUpdated,
   onUnderstandFinished,
+  onBookmarksChanged,
   onUnderstandProgress,
   ScanReport,
   Settings,
@@ -24,6 +25,8 @@ import {
 import { ageRatio, formatAge, formatBytes, formatDate, formatFolder, formatNumber, yearOf } from "./format";
 import { HEALTH_FILTERS, HealthFilter, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 import { AGE_FILTERS, AgeFilter, matchesAge } from "./filters";
+import { ExportDialog } from "./ExportDialog";
+import { SettingsDialog } from "./SettingsDialog";
 import { countTopics, filterLabel, indexTopics, matchesTopic, TopicFilter, TopicIndex } from "./topics";
 import { TopicsPanel } from "./TopicsPanel";
 import { MapView } from "./MapView";
@@ -153,13 +156,15 @@ function searchUrl(b: BookmarkItem): string {
 function App() {
   const [sources, setSources] = useState<SourceInfo[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
-  const [settings, setSettings] = useState<Settings>({ archiveLookup: false });
+  const [settings, setSettings] = useState<Settings>({ archiveLookup: false, watchBrowsers: true, recheckDays: 30 });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("newest");
   const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
   const [ageFilter, setAgeFilter] = useState<AgeFilter>("any");
+  const [exportOpen, setExportOpen] = useState(false);
   // Only bookmarks saved in this browser profile or file (its source id).
   const [sourceFilter, setSourceFilter] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
@@ -285,6 +290,23 @@ function App() {
       sub.then((un) => un());
     };
   }, [refreshTopics, reload]);
+
+  // The browsers' bookmark files changed while the app is open.
+  useEffect(() => {
+    const sub = onBookmarksChanged((c) => {
+      reload().catch(() => {});
+      understandIfReady().catch(() => {});
+      if (c.newBookmarks > 0) {
+        setNotice({
+          kind: "info",
+          text: `${formatNumber(c.newBookmarks)} new ${c.newBookmarks === 1 ? "bookmark" : "bookmarks"} from your browsers.`,
+        });
+      }
+    });
+    return () => {
+      sub.then((un) => un());
+    };
+  }, [reload, understandIfReady]);
 
   // Live updates from the AI.
   useEffect(() => {
@@ -427,10 +449,18 @@ function App() {
     }
   };
 
-  const toggleArchive = async () => {
-    const next = !settings.archiveLookup;
-    setSettings({ archiveLookup: next });
-    await api.setArchiveLookup(next).catch((e) => setNotice({ kind: "error", text: String(e) }));
+  /** Saves what changed in the settings screen. */
+  const changeSettings = async (next: Settings) => {
+    const before = settings;
+    setSettings(next);
+    try {
+      if (next.archiveLookup !== before.archiveLookup) await api.setArchiveLookup(next.archiveLookup);
+      if (next.watchBrowsers !== before.watchBrowsers) await api.setWatchBrowsers(next.watchBrowsers);
+      if (next.recheckDays !== before.recheckDays) await api.setRecheckDays(next.recheckDays);
+    } catch (e) {
+      setSettings(before);
+      setNotice({ kind: "error", text: String(e) });
+    }
   };
 
   const sourceById = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
@@ -554,6 +584,14 @@ function App() {
         <button className="primary" onClick={scan} disabled={busy !== null || checking}>
           {busy ?? "Scan"}
         </button>
+        <button
+          className="secondary compact icon-button"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Settings"
+          title="Settings"
+        >
+          ⚙
+        </button>
       </header>
 
       {checking && (
@@ -622,17 +660,16 @@ function App() {
             HTML file. Your browsers' bookmarks are only read, never changed.
           </p>
 
+          <h2 className="section">Clean up</h2>
+          <button className="secondary" onClick={() => setExportOpen(true)} disabled={busy !== null || bookmarks.length === 0}>
+            Export a cleaned bookmark file…
+          </button>
+          <p className="muted small hint">
+            Without broken links, with new addresses, by folder or by topic, to import into any browser. Your
+            browsers' bookmarks stay as they are.
+          </p>
+
           <h2 className="section">Link check</h2>
-          <label className="setting">
-            <input type="checkbox" checked={settings.archiveLookup} onChange={toggleArchive} />
-            <span>
-              Look for archived copies of broken links
-              <span className="muted small block">
-                Asks archive.org (the Wayback Machine) about each broken link, which sends those links
-                to archive.org.
-              </span>
-            </span>
-          </label>
           <button
             className="secondary"
             onClick={() => startCheck(true)}
@@ -641,7 +678,8 @@ function App() {
             Check all links again
           </button>
           <p className="muted small hint">
-            “Check links” only checks links that are new or weren't checked in the last 30 days.
+            “Check links” only checks links that are new or weren't checked in the last {settings.recheckDays} days
+            (see Settings).
           </p>
 
           <h2 className="section">Understanding</h2>
@@ -691,6 +729,20 @@ function App() {
           />
         </aside>
 
+        <SettingsDialog
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          settings={settings}
+          onChange={changeSettings}
+        />
+        <ExportDialog
+          open={exportOpen}
+          onClose={() => setExportOpen(false)}
+          bookmarks={bookmarks}
+          shown={filtered ? visible : null}
+          onDone={(text) => setNotice({ kind: "info", text })}
+          onError={(text) => setNotice({ kind: "error", text })}
+        />
         <main className={`main ${view === "map" && bookmarks.length > 0 ? "map-mode" : ""}`}>
           {notice && (
             <div className={`notice ${notice.kind}`} role="status">

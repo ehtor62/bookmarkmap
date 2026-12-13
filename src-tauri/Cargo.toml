@@ -38,6 +38,7 @@ tract-linalg = { version = "0.23.11", features = ["multithread-mm"] }
 umap-rs = "0.4.5"
 hdbscan = { version = "0.12", features = ["parallel"] }
 ndarray = "0.17"
+notify = "9.0.0"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

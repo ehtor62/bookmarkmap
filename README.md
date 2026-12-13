@@ -8,11 +8,13 @@ See [PLAN.md](PLAN.md) for the full design and roadmap.
 
 Milestones **M0** (project setup) and **M1** (import) are done. **Scan** reads the bookmarks of every Chromium-based browser (Edge, Chrome, Brave, Opera, Vivaldi, ...) and every Firefox-based browser on this computer, plus exported `.html` bookmark files. Duplicates are merged, and a searchable list shows where each bookmark is saved and how old it is.
 
-Milestone **M2** (link health) is done too. **Check links** visits every bookmarked page (16 at a time, at most 2 per website) and labels it *Works*, *Moved*, *Probably gone* (error page, or sends you to the home page), *Domain for sale*, *Dead* or *Couldn't check* (blocked, timed out, server error). For broken links it tries shorter versions of the link and, if switched on, looks for an archived copy on archive.org. Links are rechecked after 30 days.
+Milestone **M2** (link health) is done too. **Check links** visits every bookmarked page (16 at a time, at most 2 per website) and labels it *Works*, *Moved*, *Probably gone* (error page, or sends you to the home page), *Domain for sale*, *Dead* or *Couldn't check* (blocked, timed out, server error). For broken links it tries shorter versions of the link and, if switched on, looks for an archived copy on archive.org. Links are rechecked after 30 days (changeable in Settings).
 
 Milestone **M3** (understanding) is done. While checking a link, the app also reads what the page says about itself (title, description, the start of its text) and shows it under each bookmark. An AI model that runs on this computer (`multilingual-e5-small`, about 100 languages, a one-time 252 MB download after you click to get it) turns each bookmark into a "meaning fingerprint". Search can then find bookmarks **by meaning**, in any language.
 
 Milestones **M4** (topics) and **M5** (the map) are done. Once the AI has understood at least 30 bookmarks, they are grouped into **topics** by what the pages are about (about 130 for 6,000 bookmarks, in about 15 seconds), and topics into up to 8 broad **themes**. Folder names are ignored, since they are often wrong. Each topic is named by the words that set it apart, like "pasta · recipe · Food". The sidebar lists themes and topics; click one to see its bookmarks. **Map** (top bar) shows the topics as bubbles: similar topics sit close together, lines join related ones, and zooming in shows each bookmark as a dot, with bookmarks that fit two topics in between. Search and filters highlight their matches on the map. Broken links show as hollow rings and old bookmarks are fainter. Click a bookmark for its details (summary, age, link health, rescue links, every folder it is in). Filters for link health, age and browser work in the list and on the map, and a time slider shows the map as it was in any year. The grouping stays put: new bookmarks join the topic most of their nearest neighbours are in. Everything is regrouped when you click **Regroup all**, or by itself when more than a quarter of the bookmarks are new or changed.
+
+Milestone **M6** (polish) is done. While the app is open it notices new bookmarks in your browsers by itself. **Settings** (the gear in the top bar) switch that off, set how often links are checked again and show where your data is stored. **Export a cleaned bookmark file** saves your bookmarks as a file any browser can import, without broken links, with the new address of moved ones, in the original folders or arranged by topic. Your browsers' own bookmarks are never changed.
 
 ## Tech
 
@@ -31,6 +33,8 @@ pnpm install
 pnpm tauri dev      # run the app with live reload
 pnpm tauri build    # build the installers into src-tauri/target/release/bundle
 ```
+
+To publish a release, push a version tag (for example `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions builds the installers and attaches them to a draft release; publish it by hand on GitHub. The installers are not code-signed yet, so Windows SmartScreen warns before the first start.
 
 Backend tests:
 
@@ -59,8 +63,10 @@ src/                 UI (React)
 src-tauri/src/       backend (Rust)
   lib.rs             app startup and commands the UI can call
   db.rs              SQLite database and schema migrations
+  export.rs          writing a cleaned bookmark file
   library.rs         scanning: keeps the database in step with the sources
   normalize.rs       URL keys used to merge duplicate bookmarks
+  watch.rs           noticing changes to the browsers' bookmark files
   linkcheck/         checking whether links still work
     classify.rs      what an answer means (pure rules, no network)
     mod.rs           the HTTP checker, shorter-link rescue, archive.org lookup
@@ -82,6 +88,6 @@ src-tauri/src/       backend (Rust)
     chromium.rs      Edge, Chrome, Brave, Opera, Vivaldi (JSON "Bookmarks" file)
     firefox.rs       Firefox and forks (places.sqlite)
     html.rs          exported bookmark files (Netscape HTML format)
-.github/workflows/   CI: tests and installer builds
+.github/workflows/   CI: tests and installer builds; release.yml builds a draft release for a version tag
 PLAN.md              design and roadmap
 ```

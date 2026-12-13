@@ -1015,3 +1015,83 @@ button:disabled {
 .map-picked-title {
   overflow-wrap: anywhere;
 }
+
+/* Dialogs (export, settings) */
+.dialog {
+  width: min(520px, calc(100vw - 40px));
+  max-height: calc(100vh - 60px);
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+
+.dialog fieldset {
+  margin: 14px 0 0;
+  padding: 0;
+  border: none;
+}
+
+.dialog legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.dialog .setting {
+  margin-bottom: 6px;
+}
+
+.dialog .setting .muted {
+  display: block;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.setting.setting-inline {
+  align-items: center;
+}
+
+.setting-inline select {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.settings-data {
+  margin: 0 0 8px;
+}
+
+.settings-data code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.dialog-version {
+  margin-right: auto;
+  align-self: center;
+}
+
+.icon-button {
+  font-size: 16px;
+  line-height: 1;
+  padding: 6px 9px;
+}

@@ -93,6 +93,14 @@ Rough time for 6,000 bookmarks: the quick map in seconds, link checks in about 1
 
 A file watcher notices changes to the browsers' bookmark files while the app runs and places new bookmarks into topics automatically. A browser extension for instant capture comes in phase 2.
 
+- Done (M6): each switched-on browser profile's folder is watched (browsers replace their bookmark file rather than writing into it). When its bookmark file changes, only that profile is read again, once the file has been quiet for 8 seconds, or at the latest after a minute (Firefox writes its database often while you browse). Firefox is read from a copy, so reading never triggers the watcher. New bookmarks are understood and placed into topics as usual, with a short notice. Settings can switch watching off.
+
+## Settings, export and installer
+
+- Done (M6): a settings screen (gear in the top bar) for watching the browsers, how often links are checked again (7, 30, 90 days or a year), the archive.org lookup, and where the data is stored (with "Show in folder").
+- Done (M6): **Export a cleaned bookmark file** writes a standard bookmark file (Netscape HTML, which every browser imports). Choose all bookmarks or only those the list shows, the original folders (one per browser, duplicates merged) or one folder per theme and topic, and whether to leave out broken links and use the new address of moved ones. This is how BookmarkMap cleans up without ever changing the browsers' own bookmarks.
+- Done (M6): the Windows installers. The .exe (NSIS) installs for the current user without administrator rights; the .msi installs for everyone. A new app icon. Pushing a version tag (`v0.2.0`) builds both on GitHub Actions and attaches them to a draft release, which stays private until published by hand.
+
 ## Other devices: the important limitation
 
 On iOS and Android, an app **cannot read other apps' bookmarks** because the operating system forbids it. The mobile plan is therefore:
@@ -109,12 +117,12 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M3 Understanding: page text extraction, local embedding model (downloaded when the user asks), search by meaning
 - [x] M4 Topics: UMAP + HDBSCAN, keyword names, stable incremental placement
 - [x] M5 Map UI: map of topics by content, broken links, age fading, details panel, filters, time slider
-- [ ] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
+- [x] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
 
 ### Phase 2: Live and smarter
 - Browser extension (Chrome, Edge, Firefox) for one-click capture
 - Optional local LLM for topic names and summaries
-- Time slider, scheduled link rechecks
+- Scheduled link rechecks in the background
 
 ### Phase 3: Everywhere
 - macOS (with Safari) and Linux builds

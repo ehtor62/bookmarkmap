@@ -7,7 +7,7 @@
 //! (never deleted, so later milestones can keep its history).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -17,9 +17,15 @@ use crate::normalize;
 use crate::sources::{self, RawBookmark, HTML_FILE};
 
 /// Links are checked again after this long.
-const RECHECK_AFTER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Links are checked again after this many days, unless the user chose otherwise.
+const RECHECK_DAYS: i64 = 30;
+#[cfg(test)]
+const RECHECK_AFTER_MS: i64 = RECHECK_DAYS * DAY_MS;
 
 const SETTING_ARCHIVE_LOOKUP: &str = "archive_lookup";
+const SETTING_WATCH_BROWSERS: &str = "watch_browsers";
+const SETTING_RECHECK_DAYS: &str = "recheck_days";
 /// Length of the page summary shown under each bookmark.
 const SUMMARY_CHARS: usize = 240;
 
@@ -103,6 +109,10 @@ pub struct Health {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub archive_lookup: bool,
+    /// Notice changes to the browsers' bookmark files while the app runs.
+    pub watch_browsers: bool,
+    /// Links are checked again after this many days.
+    pub recheck_days: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -145,11 +155,19 @@ pub fn discover_sources(conn: &mut Connection, now: i64) -> Result<()> {
 /// Reads every source and brings the database up to date.
 pub fn scan(conn: &mut Connection, now: i64) -> Result<ScanReport> {
     discover_sources(conn, now)?;
+    scan_sources(conn, now, None)
+}
 
+/// Reads the given sources again (all of them for `None`), without looking
+/// for new browser profiles.
+pub fn scan_sources(conn: &mut Connection, now: i64, only: Option<&[i64]>) -> Result<ScanReport> {
     let all: Vec<(i64, String, String)> = {
         let mut stmt = conn.prepare("SELECT id, browser, path FROM sources ORDER BY id")?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        rows.collect::<rusqlite::Result<_>>()?
+        rows.collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?
+            .into_iter()
+            .filter(|(id, _, _)| only.is_none_or(|o| o.contains(id)))
+            .collect()
     };
 
     let mut report = ScanReport { sources: Vec::new(), new_bookmarks: 0 };
@@ -348,7 +366,8 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
     Ok(items)
 }
 
-/// Web links to check: those never checked or checked over 30 days ago,
+/// Web links to check: those never checked or checked longer ago than the
+/// recheck setting (30 days unless changed),
 /// working links whose page text hasn't been read yet (checked by an older
 /// version of the app), or every link when `all` is set.
 pub fn links_to_check(conn: &Connection, all: bool, now: i64) -> Result<Vec<(i64, String)>> {
@@ -361,7 +380,8 @@ pub fn links_to_check(conn: &Connection, all: bool, now: i64) -> Result<Vec<(i64
                     AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.bookmark_id = b.id)))
          ORDER BY b.id",
     )?;
-    let rows = stmt.query_map(params![all, now - RECHECK_AFTER_MS], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let recheck_after = settings(conn)?.recheck_days * DAY_MS;
+    let rows = stmt.query_map(params![all, now - recheck_after], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -406,26 +426,58 @@ pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, no
     Ok(())
 }
 
+fn setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+}
+
+fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
 pub fn settings(conn: &Connection) -> Result<Settings> {
-    let archive: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [SETTING_ARCHIVE_LOOKUP],
-            |r| r.get(0),
-        )
-        .optional()?;
     Ok(Settings {
-        archive_lookup: archive.as_deref() == Some("1"),
+        archive_lookup: setting(conn, SETTING_ARCHIVE_LOOKUP)?.as_deref() == Some("1"),
+        watch_browsers: setting(conn, SETTING_WATCH_BROWSERS)?.as_deref() != Some("0"),
+        recheck_days: setting(conn, SETTING_RECHECK_DAYS)?
+            .and_then(|v| v.parse().ok())
+            .filter(|d| *d >= 1)
+            .unwrap_or(RECHECK_DAYS),
     })
 }
 
 pub fn set_archive_lookup(conn: &Connection, enabled: bool) -> Result<()> {
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![SETTING_ARCHIVE_LOOKUP, if enabled { "1" } else { "0" }],
-    )?;
-    Ok(())
+    set_setting(conn, SETTING_ARCHIVE_LOOKUP, if enabled { "1" } else { "0" })
+}
+
+pub fn set_watch_browsers(conn: &Connection, enabled: bool) -> Result<()> {
+    set_setting(conn, SETTING_WATCH_BROWSERS, if enabled { "1" } else { "0" })
+}
+
+pub fn set_recheck_days(conn: &Connection, days: i64) -> Result<()> {
+    set_setting(conn, SETTING_RECHECK_DAYS, &days.clamp(1, 3650).to_string())
+}
+
+/// The bookmark file of each switched-on browser profile (not imported files,
+/// which don't change), to notice changes while the app runs.
+pub fn watched_files(conn: &Connection) -> Result<Vec<(i64, PathBuf)>> {
+    let mut stmt = conn.prepare("SELECT id, path FROM sources WHERE enabled = 1 AND browser != ?1")?;
+    let rows = stmt.query_map([HTML_FILE], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Changes whenever bookmarks are added, removed or moved: to tell whether a
+/// scan found anything.
+pub fn fingerprint(conn: &Connection) -> Result<(i64, f64, f64)> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*), TOTAL(bookmark_id), TOTAL(length(folder_path) * source_id) FROM bookmark_locations",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?)
 }
 
 struct StoreStats {
@@ -660,6 +712,18 @@ mod tests {
     }
 
     #[test]
+    fn settings_have_defaults_and_can_be_changed() {
+        let (_d, conn) = setup();
+        let s = settings(&conn).unwrap();
+        assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30);
+        set_watch_browsers(&conn, false).unwrap();
+        set_recheck_days(&conn, 0).unwrap();
+        let s = settings(&conn).unwrap();
+        assert!(!s.watch_browsers);
+        assert_eq!(s.recheck_days, 1, "at least one day");
+    }
+
+    #[test]
     fn link_checks_are_stored_and_due_again_after_30_days() {
         let (_d, mut conn) = setup();
         store(
@@ -680,6 +744,11 @@ mod tests {
         assert!(links_to_check(&conn, false, now + 1).unwrap().is_empty());
         assert_eq!(links_to_check(&conn, true, now + 1).unwrap().len(), 1);
         assert_eq!(links_to_check(&conn, false, now + RECHECK_AFTER_MS + 1).unwrap().len(), 1);
+        // A shorter recheck interval makes links due sooner.
+        assert!(links_to_check(&conn, false, now + 7 * DAY_MS + 1).unwrap().is_empty());
+        set_recheck_days(&conn, 7).unwrap();
+        assert_eq!(links_to_check(&conn, false, now + 7 * DAY_MS + 1).unwrap().len(), 1);
+        set_recheck_days(&conn, 30).unwrap();
 
         // A later check without archive lookup keeps the archive copy found before.
         store_check(&conn, id, &result(LinkStatus::Dead, None), now + 5).unwrap();
