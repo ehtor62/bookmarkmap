@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::linkcheck::{page, CheckResult};
 use crate::normalize;
-use crate::sources::{self, RawBookmark, HTML_FILE};
+use crate::sources::{self, RawBookmark, HTML_FILE, SAVED};
 
 /// Links are checked again after this long.
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -26,6 +26,7 @@ const RECHECK_AFTER_MS: i64 = RECHECK_DAYS * DAY_MS;
 const SETTING_ARCHIVE_LOOKUP: &str = "archive_lookup";
 const SETTING_WATCH_BROWSERS: &str = "watch_browsers";
 const SETTING_RECHECK_DAYS: &str = "recheck_days";
+const SETTING_BROWSER_EXTENSION: &str = "browser_extension";
 /// Length of the page summary shown under each bookmark.
 const SUMMARY_CHARS: usize = 240;
 
@@ -113,6 +114,8 @@ pub struct Settings {
     pub watch_browsers: bool,
     /// Links are checked again after this many days.
     pub recheck_days: i64,
+    /// Let the BookmarkMap browser extension save pages.
+    pub browser_extension: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,8 +140,8 @@ pub fn discover_sources(conn: &mut Connection, now: i64) -> Result<()> {
     // Imported files are kept even if the file was moved: their bookmarks
     // are already stored.
     let gone: Vec<i64> = {
-        let mut stmt = tx.prepare("SELECT id, path FROM sources WHERE browser <> ?1")?;
-        let rows = stmt.query_map([HTML_FILE], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut stmt = tx.prepare("SELECT id, path FROM sources WHERE browser NOT IN (?1, ?2)")?;
+        let rows = stmt.query_map([HTML_FILE, SAVED], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         rows.filter_map(|r| r.ok())
             .filter(|(_, path)| !Path::new(path).exists())
             .map(|(id, _)| id)
@@ -162,8 +165,9 @@ pub fn scan(conn: &mut Connection, now: i64) -> Result<ScanReport> {
 /// for new browser profiles.
 pub fn scan_sources(conn: &mut Connection, now: i64, only: Option<&[i64]>) -> Result<ScanReport> {
     let all: Vec<(i64, String, String)> = {
-        let mut stmt = conn.prepare("SELECT id, browser, path FROM sources ORDER BY id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        // Saved pages are not in a file: reading one would wipe them.
+        let mut stmt = conn.prepare("SELECT id, browser, path FROM sources WHERE browser <> ?1 ORDER BY id")?;
+        let rows = stmt.query_map([SAVED], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?
             .into_iter()
             .filter(|(id, _, _)| only.is_none_or(|o| o.contains(id)))
@@ -419,7 +423,8 @@ pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, no
                  title = COALESCE(excluded.title, pages.title),
                  description = COALESCE(excluded.description, pages.description),
                  text = CASE WHEN excluded.text = '' THEN pages.text ELSE excluded.text END,
-                 read_at = excluded.read_at",
+                 read_at = excluded.read_at
+             WHERE pages.from_tab = 0",
             params![bookmark_id, page.lang, page.title, page.description, page.text, now],
         )?;
     }
@@ -447,6 +452,7 @@ pub fn settings(conn: &Connection) -> Result<Settings> {
             .and_then(|v| v.parse().ok())
             .filter(|d| *d >= 1)
             .unwrap_or(RECHECK_DAYS),
+        browser_extension: setting(conn, SETTING_BROWSER_EXTENSION)?.as_deref() != Some("0"),
     })
 }
 
@@ -462,11 +468,15 @@ pub fn set_recheck_days(conn: &Connection, days: i64) -> Result<()> {
     set_setting(conn, SETTING_RECHECK_DAYS, &days.clamp(1, 3650).to_string())
 }
 
+pub fn set_browser_extension(conn: &Connection, enabled: bool) -> Result<()> {
+    set_setting(conn, SETTING_BROWSER_EXTENSION, if enabled { "1" } else { "0" })
+}
+
 /// The bookmark file of each switched-on browser profile (not imported files,
 /// which don't change), to notice changes while the app runs.
 pub fn watched_files(conn: &Connection) -> Result<Vec<(i64, PathBuf)>> {
-    let mut stmt = conn.prepare("SELECT id, path FROM sources WHERE enabled = 1 AND browser != ?1")?;
-    let rows = stmt.query_map([HTML_FILE], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?;
+    let mut stmt = conn.prepare("SELECT id, path FROM sources WHERE enabled = 1 AND browser NOT IN (?1, ?2)")?;
+    let rows = stmt.query_map([HTML_FILE, SAVED], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -528,7 +538,7 @@ fn store_entries(
 
 /// Recomputes which bookmarks are current and their date and title, based on
 /// the enabled sources.
-fn refresh_bookmarks(tx: &Transaction, now: i64) -> rusqlite::Result<()> {
+pub(crate) fn refresh_bookmarks(tx: &Transaction, now: i64) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE bookmarks SET removed_at = CASE
              WHEN EXISTS (SELECT 1 FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
@@ -715,7 +725,7 @@ mod tests {
     fn settings_have_defaults_and_can_be_changed() {
         let (_d, conn) = setup();
         let s = settings(&conn).unwrap();
-        assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30);
+        assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30 && s.browser_extension);
         set_watch_browsers(&conn, false).unwrap();
         set_recheck_days(&conn, 0).unwrap();
         let s = settings(&conn).unwrap();

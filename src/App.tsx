@@ -156,7 +156,12 @@ function searchUrl(b: BookmarkItem): string {
 function App() {
   const [sources, setSources] = useState<SourceInfo[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
-  const [settings, setSettings] = useState<Settings>({ archiveLookup: false, watchBrowsers: true, recheckDays: 30 });
+  const [settings, setSettings] = useState<Settings>({
+    archiveLookup: false,
+    watchBrowsers: true,
+    recheckDays: 30,
+    browserExtension: true,
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -296,7 +301,9 @@ function App() {
     const sub = onBookmarksChanged((c) => {
       reload().catch(() => {});
       understandIfReady().catch(() => {});
-      if (c.newBookmarks > 0) {
+      if (c.fromExtension) {
+        if (c.newBookmarks > 0) setNotice({ kind: "info", text: "A page was saved with the browser extension." });
+      } else if (c.newBookmarks > 0) {
         setNotice({
           kind: "info",
           text: `${formatNumber(c.newBookmarks)} new ${c.newBookmarks === 1 ? "bookmark" : "bookmarks"} from your browsers.`,
@@ -457,6 +464,7 @@ function App() {
       if (next.archiveLookup !== before.archiveLookup) await api.setArchiveLookup(next.archiveLookup);
       if (next.watchBrowsers !== before.watchBrowsers) await api.setWatchBrowsers(next.watchBrowsers);
       if (next.recheckDays !== before.recheckDays) await api.setRecheckDays(next.recheckDays);
+      if (next.browserExtension !== before.browserExtension) await api.setBrowserExtension(next.browserExtension);
     } catch (e) {
       setSettings(before);
       setNotice({ kind: "error", text: String(e) });
@@ -633,13 +641,13 @@ function App() {
                     onChange={() => run("Updating…", () => api.setSourceEnabled(s.id, !s.enabled))}
                     disabled={busy !== null}
                   />
-                  <span className="source-name" title={s.path}>
+                  <span className="source-name" title={s.browser === "saved" ? "Pages saved with the BookmarkMap browser extension" : s.path}>
                     {sourceName(s, sources)}
                   </span>
                   <span className="count">{formatNumber(s.bookmarkCount)}</span>
                 </label>
                 {s.lastError && <p className="source-error">{s.lastError}</p>}
-                {!s.lastScannedAt && !s.lastError && <p className="muted small">Not scanned yet</p>}
+                {!s.lastScannedAt && !s.lastError && s.browser !== "saved" && <p className="muted small">Not scanned yet</p>}
                 {s.isFileImport && (
                   <button
                     className="link small"

@@ -69,6 +69,8 @@ export interface Settings {
   watchBrowsers: boolean;
   /** Links are checked again after this many days. */
   recheckDays: number;
+  /** Let the BookmarkMap browser extension save pages. */
+  browserExtension: boolean;
 }
 
 export interface AppStatus {
@@ -81,6 +83,8 @@ export interface AppStatus {
 /** The browsers' bookmark files changed and were read again. */
 export interface BookmarksChanged {
   newBookmarks: number;
+  /** Saved or removed with the browser extension. */
+  fromExtension: boolean;
 }
 
 export function onBookmarksChanged(handler: (c: BookmarksChanged) => void): Promise<UnlistenFn> {
@@ -249,6 +253,8 @@ export const api = {
   setArchiveLookup: (enabled: boolean) => invoke<void>("set_archive_lookup", { enabled }),
   setWatchBrowsers: (enabled: boolean) => invoke<void>("set_watch_browsers", { enabled }),
   setRecheckDays: (days: number) => invoke<void>("set_recheck_days", { days }),
+  setBrowserExtension: (enabled: boolean) => invoke<void>("set_browser_extension", { enabled }),
+  extensionFolder: () => invoke<string>("extension_folder"),
   /** Writes a cleaned bookmark file to `path`, which the user picked. */
   exportBookmarks: (path: string, options: ExportOptions) => invoke<ExportReport>("export_bookmarks", { path, options }),
   /** Returns how many links will be checked. */

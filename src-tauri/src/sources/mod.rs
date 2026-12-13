@@ -21,6 +21,12 @@ pub struct RawBookmark {
 /// Browser id used for bookmark files the user imported by hand.
 pub const HTML_FILE: &str = "html";
 
+/// Browser id of the pages saved with the BookmarkMap browser extension. They
+/// live only in BookmarkMap's database, not in a file that is read.
+pub const SAVED: &str = "saved";
+/// The `path` of that one source (the column must be unique and non-empty).
+pub const SAVED_PATH: &str = "bookmarkmap:saved";
+
 /// How a source's bookmarks are stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
@@ -64,12 +70,16 @@ pub fn browser_label(browser: &str) -> &'static str {
         "zen" => "Zen",
         "floorp" => "Floorp",
         HTML_FILE => "Imported file",
+        SAVED => "Saved with the extension",
         _ => "Other browser",
     }
 }
 
 /// Reads every bookmark from one source.
 pub fn read(browser: &str, path: &Path) -> Result<Vec<RawBookmark>, String> {
+    if browser == SAVED {
+        return Err("Pages saved with the extension are not read from a file.".into());
+    }
     match family_of(browser) {
         Family::Chromium => chromium::read(path),
         Family::Firefox => firefox::read(path),

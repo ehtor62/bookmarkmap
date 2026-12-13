@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>BookmarkMap</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/32.png" alt="" width="20" height="20" />
+      <span>BookmarkMap</span>
+    </header>
+
+    <main>
+      <div class="page">
+        <div id="title" class="title"></div>
+        <div id="site" class="muted small"></div>
+      </div>
+
+      <div id="status" class="status" role="status" aria-live="polite">Looking…</div>
+
+      <div class="buttons">
+        <button id="save" class="primary" hidden>Save to BookmarkMap</button>
+        <button id="remove" class="secondary" hidden title="Takes it out of the pages saved with the extension. Bookmarks in your browsers stay.">
+          Remove
+        </button>
+      </div>
+    </main>
+
+    <footer class="muted small" id="hint">
+      <span id="shortcut"></span> Saved pages stay in BookmarkMap only; your browser's bookmarks are not changed.
+    </footer>
+
+    <script src="common.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

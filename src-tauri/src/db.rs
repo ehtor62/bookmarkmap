@@ -147,6 +147,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     DROP TABLE IF EXISTS translations;
     "#,
+    // v10: page text read from the open tab by the browser extension. It is
+    // kept when a later link check reads the page again (which may only see
+    // a sign-in page).
+    r#"
+    ALTER TABLE pages ADD COLUMN from_tab INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// The schema version this build of the app expects.
@@ -178,6 +184,9 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // The browser extension's helper writes from another process: wait for
+    // the other side to finish instead of failing.
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
     Ok(())
 }
 

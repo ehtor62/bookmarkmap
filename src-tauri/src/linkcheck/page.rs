@@ -7,7 +7,7 @@ use encoding_rs::Encoding;
 use crate::sources::html::{attribute, decode_entities};
 
 /// Enough text to tell what a page is about; the AI model reads less anyway.
-const MAX_TEXT_CHARS: usize = 1500;
+pub(crate) const MAX_TEXT_CHARS: usize = 1500;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PageInfo {
@@ -263,7 +263,7 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
 }
 
 /// `en-US` → `en`.
-fn language_code(raw: &str) -> Option<String> {
+pub(crate) fn language_code(raw: &str) -> Option<String> {
     let code = raw.trim().split(['-', '_']).next()?.to_ascii_lowercase();
     ((2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphabetic())).then_some(code)
 }

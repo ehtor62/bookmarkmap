@@ -16,6 +16,8 @@ Milestones **M4** (topics) and **M5** (the map) are done. Once the AI has unders
 
 Milestone **M6** (polish) is done. While the app is open it notices new bookmarks in your browsers by itself. **Settings** (the gear in the top bar) switch that off, set how often links are checked again and show where your data is stored. **Export a cleaned bookmark file** saves your bookmarks as a file any browser can import, without broken links, with the new address of moved ones, in the original folders or arranged by topic. Your browsers' own bookmarks are never changed.
 
+Milestone **M7** (browser extension) is done. The BookmarkMap extension for Chrome, Edge, Brave, Vivaldi and Firefox shows whether the page you are on is saved already (where, since when, its topic, whether the link works) and saves it with one click, the right-click menu or Alt+Shift+B. Saved pages stay in BookmarkMap, with the text the tab showed, and appear in the app within a second. Until the extension is in the add-on stores, load it by hand: see Settings › Browser extension.
+
 ## Tech
 
 - [Tauri 2](https://tauri.app): Rust backend in `src-tauri/`, web UI in `src/`
@@ -35,6 +37,8 @@ pnpm tauri build    # build the installers into src-tauri/target/release/bundle
 ```
 
 To publish a release, push a version tag (for example `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions builds the installers and attaches them to a draft release; publish it by hand on GitHub. The installers are not code-signed yet, so Windows SmartScreen warns before the first start.
+
+To try the browser extension while developing: run the app once (it registers itself with the browsers), then load the `extension` folder in `chrome://extensions` or `edge://extensions` with "Developer mode" and "Load unpacked". The extension's id is fixed by the `key` in its manifest, so the app accepts it.
 
 Backend tests:
 
@@ -62,10 +66,12 @@ cargo test group_this_computers_bookmarks -- --ignored --nocapture
 src/                 UI (React)
 src-tauri/src/       backend (Rust)
   lib.rs             app startup and commands the UI can call
+  native_host.rs     the bridge to the browser extension (native messaging)
   db.rs              SQLite database and schema migrations
   export.rs          writing a cleaned bookmark file
   library.rs         scanning: keeps the database in step with the sources
   normalize.rs       URL keys used to merge duplicate bookmarks
+  saved.rs           pages saved with the browser extension
   watch.rs           noticing changes to the browsers' bookmark files
   linkcheck/         checking whether links still work
     classify.rs      what an answer means (pure rules, no network)
@@ -88,6 +94,7 @@ src-tauri/src/       backend (Rust)
     chromium.rs      Edge, Chrome, Brave, Opera, Vivaldi (JSON "Bookmarks" file)
     firefox.rs       Firefox and forks (places.sqlite)
     html.rs          exported bookmark files (Netscape HTML format)
+extension/          the browser extension (Chrome, Edge, Firefox; plain JavaScript)
 .github/workflows/   CI: tests and installer builds; release.yml builds a draft release for a version tag
 PLAN.md              design and roadmap
 ```

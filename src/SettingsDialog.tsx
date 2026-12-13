@@ -26,7 +26,18 @@ export function SettingsDialog({ open, onClose, settings, onChange }: SettingsDi
     } else if (!open && d.open) d.close();
   }, [open]);
 
-  const recheckChoices = RECHECK_CHOICES.includes(settings.recheckDays)
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const showExtensionFolder = async () => {
+    try {
+      const folder = await api.extensionFolder();
+      await revealItemInDir(`${folder}\\manifest.json`);
+      setFolderError(null);
+    } catch (e) {
+      setFolderError(String(e));
+    }
+  };
+
+  const recheckChoices =RECHECK_CHOICES.includes(settings.recheckDays)
     ? RECHECK_CHOICES
     : [...RECHECK_CHOICES, settings.recheckDays].sort((a, b) => a - b);
 
@@ -50,6 +61,46 @@ export function SettingsDialog({ open, onClose, settings, onChange }: SettingsDi
             </span>
           </span>
         </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Browser extension</legend>
+        <label className="setting">
+          <input
+            type="checkbox"
+            checked={settings.browserExtension}
+            onChange={(e) => onChange({ ...settings, browserExtension: e.currentTarget.checked })}
+          />
+          <span>
+            Save pages from the browser extension
+            <span className="muted small">
+              The BookmarkMap extension saves the open page with one click (or <kbd>Alt+Shift+B</kbd>) and shows
+              whether you saved it before. Saved pages stay in BookmarkMap; your browsers' bookmarks are not
+              changed.
+            </span>
+          </span>
+        </label>
+        {settings.browserExtension && (
+          <div className="small settings-steps">
+            <p>To add the extension to Chrome, Edge, Brave or Vivaldi:</p>
+            <ol>
+              <li>
+                Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>) and switch on
+                “Developer mode”.
+              </li>
+              <li>Click “Load unpacked” and choose the extension folder.</li>
+            </ol>
+            <p className="muted">
+              Firefox: <code>about:debugging</code> › This Firefox › Load Temporary Add-on, then choose{" "}
+              <code>manifest.json</code> in that folder. Firefox forgets it when it closes, until the extension is
+              in the add-on stores.
+            </p>
+            <button className="secondary compact" onClick={showExtensionFolder}>
+              Show extension folder
+            </button>
+            {folderError && <p className="error-text">{folderError}</p>}
+          </div>
+        )}
       </fieldset>
 
       <fieldset>

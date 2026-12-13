@@ -2,7 +2,9 @@ mod db;
 mod export;
 mod library;
 mod linkcheck;
+pub mod native_host;
 mod normalize;
+mod saved;
 mod sources;
 mod topics;
 mod understand;
@@ -112,6 +114,33 @@ fn set_watch_browsers(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -
 #[tauri::command(async)]
 fn set_recheck_days(db: State<'_, Db>, days: i64) -> Result<(), String> {
     with_db(&db, |conn| library::set_recheck_days(conn, days))
+}
+
+/// The browser extension's folder, to load it into a browser by hand until
+/// it is in the browsers' add-on stores. It comes with the installer.
+#[tauri::command]
+fn extension_folder(app: tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(dir) = app.path().resource_dir() {
+        let bundled = dir.join("extension");
+        if bundled.join("manifest.json").is_file() {
+            return Ok(bundled);
+        }
+    }
+    // Running from the source code.
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(|p| p.join("extension"));
+    source.filter(|d| d.join("manifest.json").is_file()).ok_or_else(|| "The extension's folder was not found.".to_string())
+}
+
+/// Lets the browser extension reach BookmarkMap, or takes that away.
+#[tauri::command(async)]
+fn set_browser_extension(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    if enabled {
+        native_host::register(&data_dir).map_err(|e| format!("Could not connect the browser extension: {e}"))?;
+    } else {
+        native_host::unregister(&data_dir).map_err(|e| format!("Could not disconnect the browser extension: {e}"))?;
+    }
+    with_db(&db, |conn| library::set_browser_extension(conn, enabled))
 }
 
 /// Writes a cleaned bookmark file to `path` (the UI asks where).
@@ -246,6 +275,13 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let conn = db::open(&data_dir.join("bookmarkmap.db"))?;
+            // Keep the browser extension's entry pointing at this program,
+            // wherever it is installed.
+            if library::settings(&conn).map(|s| s.browser_extension).unwrap_or(false) {
+                if let Err(e) = native_host::register(&data_dir) {
+                    eprintln!("Could not connect the browser extension: {e}");
+                }
+            }
             app.manage(Db(Mutex::new(conn)));
             app.manage(LinkCheckState::default());
             app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
@@ -276,6 +312,8 @@ pub fn run() {
             set_archive_lookup,
             set_watch_browsers,
             set_recheck_days,
+            set_browser_extension,
+            extension_folder,
             export_bookmarks,
             start_link_check,
             cancel_link_check,

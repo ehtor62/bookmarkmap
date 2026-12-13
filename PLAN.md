@@ -101,6 +101,14 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - Done (M6): **Export a cleaned bookmark file** writes a standard bookmark file (Netscape HTML, which every browser imports). Choose all bookmarks or only those the list shows, the original folders (one per browser, duplicates merged) or one folder per theme and topic, and whether to leave out broken links and use the new address of moved ones. This is how BookmarkMap cleans up without ever changing the browsers' own bookmarks.
 - Done (M6): the Windows installers. The .exe (NSIS) installs for the current user without administrator rights; the .msi installs for everyone. A new app icon. Pushing a version tag (`v0.2.0`) builds both on GitHub Actions and attaches them to a draft release, which stays private until published by hand.
 
+## Browser extension
+
+- Done (M7): a browser extension for Chrome, Edge, Brave, Vivaldi and Firefox (in `extension/`). Its button shows whether the open page is in BookmarkMap already: where it is bookmarked, since when, its topic and the last link check. "Save to BookmarkMap" saves the page with the text the tab shows, so pages behind a sign-in are understood by what they say. The right-click menu saves a page or a link, and Alt+Shift+B saves without opening anything.
+- Saved pages form a source of their own, "Saved with the extension", inside BookmarkMap. The browsers' bookmarks are not changed; Export brings saved pages into any browser. Text read from the tab is kept when a later link check only sees a sign-in page.
+- The extension talks to the app through the browsers' native messaging: the browser starts BookmarkMap's own program, which answers without opening a window and writes straight into the database. No network port is opened, only this extension may talk to it (fixed extension ids), and it works while the app is closed. An open app notices the save through a small signal file and shows the page within a second.
+- The app registers itself for the current Windows user at every start (a description file in its data folder and one registry entry per browser family), so it keeps working after an update. Settings can switch this off, which removes the entries.
+- Until the extension is in the add-on stores it is loaded by hand ("Load unpacked"; in Firefox only until it closes). The installer brings the extension's folder along, and Settings shows it.
+
 ## Other devices: the important limitation
 
 On iOS and Android, an app **cannot read other apps' bookmarks** because the operating system forbids it. The mobile plan is therefore:
@@ -120,7 +128,8 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
 
 ### Phase 2: Live and smarter
-- Browser extension (Chrome, Edge, Firefox) for one-click capture
+- [x] M7 Browser extension (Chrome, Edge, Firefox): save the open page with one click, see whether it is saved already
+- Publish the extension in the Chrome Web Store, Edge Add-ons and Firefox Add-ons
 - Optional local LLM for topic names and summaries
 - Scheduled link rechecks in the background
 
