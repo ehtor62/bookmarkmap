@@ -12,6 +12,10 @@ import {
   onCheckProgress,
   onTopicsUpdated,
   onUnderstandFinished,
+  onWriterFinished,
+  onWriterProgress,
+  WriterProgress,
+  WriterStatus,
   onBookmarksChanged,
   onUnderstandProgress,
   ScanReport,
@@ -97,6 +101,14 @@ function understandSummary(f: UnderstandFinished): Notice | null {
     : null;
 }
 
+function writerProgressText(p: WriterProgress | null): string {
+  if (!p) return "Starting the writing AI…";
+  if (p.phase === "download") {
+    return `Downloading the writing AI… ${formatBytes(p.done)} of ${formatBytes(p.total)}`;
+  }
+  return `Writing names for your topics… ${formatNumber(p.done)} of ${formatNumber(p.total)}`;
+}
+
 function understandProgressText(p: UnderstandProgress | null): string {
   if (!p) return "Starting the AI…";
   if (p.phase === "download") {
@@ -177,6 +189,11 @@ function App() {
   const [ai, setAi] = useState<UnderstandStatus | null>(null);
   const [aiRunning, setAiRunning] = useState(false);
   const [aiProgress, setAiProgress] = useState<UnderstandProgress | null>(null);
+  // The optional writing AI (topic names, summaries).
+  const [writer, setWriter] = useState<WriterStatus | null>(null);
+  const [writerProgress, setWriterProgress] = useState<WriterProgress | null>(null);
+  /** Goes up whenever topics change, names included, so the map reloads. */
+  const [topicsVersion, setTopicsVersion] = useState(0);
   const [byMeaning, setByMeaning] = useState(false);
   const [meaning, setMeaning] = useState<{ query: string; scores: Map<number, number> } | null>(null);
   const [meaningBusy, setMeaningBusy] = useState(false);
@@ -195,6 +212,32 @@ function App() {
     setSources(s);
     setBookmarks(b);
   }, []);
+
+  const refreshWriter = useCallback(async () => {
+    const status = await api.writerStatus();
+    setWriter(status);
+    return status;
+  }, []);
+
+  const startWriter = async (download: boolean) => {
+    try {
+      setWriterProgress(null);
+      await api.startWriter(download);
+      setWriter((w) => (w ? { ...w, running: true } : w));
+    } catch (e) {
+      setNotice({ kind: "error", text: String(e) });
+    }
+  };
+
+  const removeWriter = async () => {
+    try {
+      await api.removeWriter();
+      await refreshWriter();
+      setNotice({ kind: "info", text: "The writing AI was removed. Topics show their keyword names again." });
+    } catch (e) {
+      setNotice({ kind: "error", text: String(e) });
+    }
+  };
 
   const refreshAi = useCallback(async () => {
     const status = await api.understandingStatus();
@@ -271,12 +314,35 @@ function App() {
     return () => {
       current = false;
     };
-  }, [view, topics?.groupedAt, topics?.addedSince]);
+  }, [view, topics?.groupedAt, topics?.addedSince, topicsVersion]);
+
+  // The writing AI: download progress, then naming topics in the background.
+  useEffect(() => {
+    refreshWriter().catch(() => {});
+    const progressSub = onWriterProgress((p) => {
+      setWriterProgress(p);
+      setWriter((w) => (w ? { ...w, running: true } : w));
+    });
+    const finishedSub = onWriterFinished((f) => {
+      setWriterProgress(null);
+      refreshWriter().catch(() => {});
+      if (f.error) setNotice({ kind: "error", text: f.error });
+      else if (f.phase === "download" && !f.cancelled) {
+        setNotice({ kind: "info", text: "The writing AI is ready." });
+      }
+    });
+    return () => {
+      progressSub.then((un) => un());
+      finishedSub.then((un) => un());
+    };
+  }, [refreshWriter]);
 
   // Topics are worked out in the background after the AI has understood new bookmarks.
   useEffect(() => {
     const sub = onTopicsUpdated((u) => {
       if (u.error) setNotice({ kind: "error", text: u.error });
+      setTopicsVersion((v) => v + 1);
+      if (u.what === "named") refreshWriter().catch(() => {});
       refreshTopics()
         .then((overview) => {
           if (u.what !== "nothing") reload().catch(() => {});
@@ -294,7 +360,7 @@ function App() {
     return () => {
       sub.then((un) => un());
     };
-  }, [refreshTopics, reload]);
+  }, [refreshTopics, reload, refreshWriter]);
 
   // The browsers' bookmark files changed while the app is open.
   useEffect(() => {
@@ -623,6 +689,13 @@ function App() {
           onStop={() => api.cancelUnderstanding()}
         />
       )}
+      {writer?.running && (
+        <ProgressBar
+          text={writerProgressText(writerProgress)}
+          ratio={writerProgress && writerProgress.total ? writerProgress.done / writerProgress.total : 0}
+          onStop={() => api.cancelWriter()}
+        />
+      )}
       {topics?.running && !aiRunning &&<ProgressBar text="Grouping your bookmarks into topics…" ratio={null} />}
 
       <div className="layout">
@@ -725,6 +798,43 @@ function App() {
             </>
           )}
 
+          {ai?.modelInstalled && writer && (
+            <>
+              <h2 className="section">Topic names</h2>
+              {!writer.modelInstalled && !writer.running && (
+                <>
+                  <p className="muted small">
+                    A second AI model can name your topics in plain English (“Pasta recipes” instead of
+                    “pasta · rezept · sauce”) and write a one-sentence summary of a bookmark when you open it.
+                    It also runs on this computer.
+                  </p>
+                  <button className="secondary" onClick={() => startWriter(true)} disabled={busy !== null}>
+                    Download writing AI ({formatBytes(writer.downloadBytes)})
+                  </button>
+                  <p className="muted small hint">
+                    A one-time download from Hugging Face (Qwen3-1.7B). While it writes, it uses about 1.5 GB
+                    of memory and keeps the processor busy.
+                  </p>
+                </>
+              )}
+              {writer.modelInstalled && (
+                <>
+                  <p className="small">
+                    {formatNumber(writer.named)} of {formatNumber(writer.topics)} topics named by the AI
+                  </p>
+                  {writer.named < writer.topics && !writer.running && (
+                    <button className="secondary" onClick={() => startWriter(false)} disabled={busy !== null}>
+                      Name {formatNumber(writer.topics - writer.named)} topics
+                    </button>
+                  )}
+                  <p className="muted small hint">
+                    New topics are named after each regrouping. Open a bookmark on the map for its summary.
+                  </p>
+                </>
+              )}
+            </>
+          )}
+
           <h2 className="section">Topics</h2>
           <TopicsPanel
             topics={topics}
@@ -742,6 +852,9 @@ function App() {
           onClose={() => setSettingsOpen(false)}
           settings={settings}
           onChange={changeSettings}
+          writerInstalled={writer?.modelInstalled ?? false}
+          writerBusy={writer?.running ?? false}
+          onRemoveWriter={removeWriter}
         />
         <ExportDialog
           open={exportOpen}
@@ -864,6 +977,7 @@ function App() {
                     }}
                     placesOf={placesOf}
                     now={mapNow}
+                    writerInstalled={writer?.modelInstalled ?? false}
                   />
                 ) : (
                   <div className="map-empty muted">

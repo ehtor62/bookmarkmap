@@ -8,12 +8,24 @@ interface SettingsDialogProps {
   settings: Settings;
   /** Saves one changed setting; the parent keeps the current values. */
   onChange: (next: Settings) => void;
+  /** The writing AI is downloaded (it can be removed here). */
+  writerInstalled: boolean;
+  writerBusy: boolean;
+  onRemoveWriter: () => void;
 }
 
 /** How often links are checked again, in days. */
 const RECHECK_CHOICES = [7, 30, 90, 365];
 
-export function SettingsDialog({ open, onClose, settings, onChange }: SettingsDialogProps) {
+export function SettingsDialog({
+  open,
+  onClose,
+  settings,
+  onChange,
+  writerInstalled,
+  writerBusy,
+  onRemoveWriter,
+}: SettingsDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
 
@@ -27,6 +39,7 @@ export function SettingsDialog({ open, onClose, settings, onChange }: SettingsDi
   }, [open]);
 
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const showExtensionFolder = async () => {
     try {
       const folder = await api.extensionFolder();
@@ -149,6 +162,39 @@ export function SettingsDialog({ open, onClose, settings, onChange }: SettingsDi
           <button className="secondary compact" onClick={() => revealItemInDir(status.databasePath).catch(() => {})}>
             Show in folder
           </button>
+        )}
+        {writerInstalled && (
+          <div className="settings-writer">
+            <p className="small">
+              The writing AI (topic names and summaries) takes 1.1 GB. Removing it frees that space; topics
+              then show their keyword names again. You can download it again any time.
+            </p>
+            {confirmRemove ? (
+              <div className="settings-confirm">
+                <button
+                  className="danger compact"
+                  onClick={() => {
+                    setConfirmRemove(false);
+                    onRemoveWriter();
+                  }}
+                >
+                  Remove writing AI
+                </button>
+                <button className="secondary compact" onClick={() => setConfirmRemove(false)}>
+                  Keep it
+                </button>
+              </div>
+            ) : (
+              <button
+                className="secondary compact"
+                onClick={() => setConfirmRemove(true)}
+                disabled={writerBusy}
+                title={writerBusy ? "It is busy: stop it first" : undefined}
+              >
+                Remove writing AI…
+              </button>
+            )}
+          </div>
         )}
       </fieldset>
 

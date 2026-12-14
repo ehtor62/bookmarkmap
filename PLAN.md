@@ -101,6 +101,14 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - Done (M6): **Export a cleaned bookmark file** writes a standard bookmark file (Netscape HTML, which every browser imports). Choose all bookmarks or only those the list shows, the original folders (one per browser, duplicates merged) or one folder per theme and topic, and whether to leave out broken links and use the new address of moved ones. This is how BookmarkMap cleans up without ever changing the browsers' own bookmarks.
 - Done (M6): the Windows installers. The .exe (NSIS) installs for the current user without administrator rights; the .msi installs for everyone. A new app icon. Pushing a version tag (`v0.2.0`) builds both on GitHub Actions and attaches them to a draft release, which stays private until published by hand.
 
+## Writing AI
+
+- Done (M8): an optional second model writes plain English names for topics and themes ("Pasta recipes" instead of "pasta · rezept · sauce") and a one-sentence summary of a bookmark when its details are opened on the map. English was chosen for one consistent map; pages in other languages are translated.
+- The model is Qwen3-1.7B (Apache 2.0) with 4-bit numbers (Q4_K_M, 1.1 GB), run on the processor by candle (pure Rust, no CMake or other tools). It is downloaded only on the user's click, pinned to one revision and checked against its SHA-256 hash; Settings can remove it again, which brings the keyword names back.
+- Small models follow worked examples better than instructions: each request has fixed instructions and examples (including German pages), whose state is computed once and reused, so each further topic costs only its own words. A second tiny step makes sure the name is English. About 4 seconds per topic on this computer, so 130 topics take 8 to 9 minutes in the background after a grouping; a summary takes a few seconds.
+- Names are kept by what they were made from (model, prompt, keywords and the titles nearest the topic's middle), so a regrouping that finds the same topic again reuses its name. The keyword name stays as a fallback and is still shown under the topic.
+- The model takes about 1.5 GB of memory while writing and is let go after three idle minutes.
+
 ## Browser extension
 
 - Done (M7): a browser extension for Chrome, Edge, Brave, Vivaldi and Firefox (in `extension/`). Its button shows whether the open page is in BookmarkMap already: where it is bookmarked, since when, its topic and the last link check. "Save to BookmarkMap" saves the page with the text the tab shows, so pages behind a sign-in are understood by what they say. The right-click menu saves a page or a link, and Alt+Shift+B saves without opening anything.
@@ -130,7 +138,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 ### Phase 2: Live and smarter
 - [x] M7 Browser extension (Chrome, Edge, Firefox): save the open page with one click, see whether it is saved already
 - Publish the extension in the Chrome Web Store, Edge Add-ons and Firefox Add-ons
-- Optional local LLM for topic names and summaries
+- [x] M8 Writing AI (optional, local): plain English names for topics and themes, one-sentence summaries of bookmarks
 - Scheduled link rechecks in the background
 
 ### Phase 3: Everywhere

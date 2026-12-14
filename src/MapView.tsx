@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookmarkItem, MapData, MapPoint, MapTopic } from "./api";
+import { api, BookmarkItem, MapData, MapPoint, MapTopic } from "./api";
 import { ageRatio, formatAge, formatDate, formatNumber, yearOf } from "./format";
 import { matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 
@@ -14,6 +14,8 @@ interface MapViewProps {
   /** Where a bookmark is saved: "Chrome: Bookmarks bar › Recipes", one per place. */
   placesOf: (b: BookmarkItem) => string[];
   now: number;
+  /** The writing AI is downloaded: summaries are written for opened bookmarks. */
+  writerInstalled: boolean;
 }
 
 /** Themes beyond this many share the grey of "other" (the app makes at most 8). */
@@ -61,7 +63,16 @@ function readColours(el: HTMLElement): Colours {
   };
 }
 
-export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic, placesOf, now }: MapViewProps) {
+export function MapView({
+  data,
+  bookmarks,
+  highlight,
+  onOpen,
+  onShowTopic,
+  placesOf,
+  now,
+  writerInstalled,
+}: MapViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ k: 1, tx: 0, ty: 0 });
@@ -683,7 +694,13 @@ export function MapView({ data, bookmarks, highlight, onOpen, onShowTopic, place
                   </button>
                 )}
               </div>
-              <BookmarkDetails bookmark={pickedBookmark} places={placesOf(pickedBookmark)} now={now} onOpen={onOpen} />
+              <BookmarkDetails
+                bookmark={pickedBookmark}
+                places={placesOf(pickedBookmark)}
+                now={now}
+                onOpen={onOpen}
+                writerInstalled={writerInstalled}
+              />
               </>
             )}
             {selectedTopic && (
@@ -751,16 +768,42 @@ function BookmarkDetails({
   places,
   now,
   onOpen,
+  writerInstalled,
 }: {
   bookmark: BookmarkItem;
   places: string[];
   now: number;
   onOpen: (url: string) => void;
+  writerInstalled: boolean;
 }) {
   const h = b.health;
+  // The writing AI's summary: kept from before, or written now (a few seconds).
+  const [written, setWritten] = useState<{ id: number; text: string | null } | null>(null);
+  useEffect(() => {
+    if (!writerInstalled) return;
+    let current = true;
+    setWritten(null);
+    api
+      .bookmarkSummary(b.id)
+      .then((text) => current && setWritten({ id: b.id, text }))
+      .catch(() => current && setWritten({ id: b.id, text: null }));
+    return () => {
+      current = false;
+    };
+  }, [b.id, writerInstalled]);
+  const writing = writerInstalled && written?.id !== b.id;
+  const aiText = written?.id === b.id ? written.text : null;
   return (
     <div className="map-details small">
-      {b.summary && <p className="map-details-summary">{b.summary}</p>}
+      {aiText ? (
+        <p className="map-details-summary" title="Written by the writing AI on this computer">
+          {aiText}
+        </p>
+      ) : writing ? (
+        <p className="map-details-summary muted">Writing a summary…</p>
+      ) : (
+        b.summary && <p className="map-details-summary">{b.summary}</p>
+      )}
       <dl>
         <dt>Saved</dt>
         <dd>

@@ -38,5 +38,6 @@ export function formatFolder(path: string): string {
 
 /** "252 MB", "45 MB". */
 export function formatBytes(bytes: number): string {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
   return `${numberFormat.format(Math.round(bytes / 1_000_000))} MB`;
 }

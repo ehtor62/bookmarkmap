@@ -83,6 +83,10 @@ pub fn start(app: &AppHandle, regroup: bool) -> Result<(), String> {
         let db = app.state::<Db>();
         let result = refresh(&db, regroup);
         app.state::<TopicsState>().running.store(false, Ordering::SeqCst);
+        if let Ok("grouped") = result {
+            // New topics: the writing AI (if downloaded) names them next.
+            let _ = crate::writer::start(&app, false);
+        }
         let updated = match result {
             Ok(what) => Updated { what, error: None },
             Err(e) => Updated { what: "nothing", error: Some(e) },

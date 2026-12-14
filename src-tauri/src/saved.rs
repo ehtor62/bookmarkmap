@@ -175,7 +175,7 @@ pub fn lookup(conn: &Connection, url: &str) -> Result<Lookup, SaveError> {
 
     let topic = conn
         .query_row(
-            "SELECT t.name FROM topic_members m JOIN topics t ON t.id = m.topic_id WHERE m.bookmark_id = ?1",
+            "SELECT COALESCE(t.ai_name, t.name) FROM topic_members m JOIN topics t ON t.id = m.topic_id WHERE m.bookmark_id = ?1",
             [id],
             |r| r.get(0),
         )

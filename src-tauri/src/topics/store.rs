@@ -324,7 +324,8 @@ pub fn themes(conn: &Connection) -> rusqlite::Result<Vec<ThemeInfo>> {
     let parse = |json: String| serde_json::from_str::<Vec<String>>(&json).unwrap_or_default();
     let mut topics: HashMap<i64, Vec<TopicInfo>> = HashMap::new();
     {
-        let mut stmt = conn.prepare("SELECT id, theme_id, name, keywords FROM topics ORDER BY id")?;
+        // A name written by the writing AI wins over the keyword name.
+        let mut stmt = conn.prepare("SELECT id, theme_id, COALESCE(ai_name, name), keywords FROM topics ORDER BY id")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             topics.entry(r.get(1)?).or_default().push(TopicInfo {
@@ -334,7 +335,7 @@ pub fn themes(conn: &Connection) -> rusqlite::Result<Vec<ThemeInfo>> {
             });
         }
     }
-    let mut stmt = conn.prepare("SELECT id, name, keywords FROM themes ORDER BY id")?;
+    let mut stmt = conn.prepare("SELECT id, COALESCE(ai_name, name), keywords FROM themes ORDER BY id")?;
     let rows = stmt.query_map([], |r| {
         Ok(ThemeInfo { id: r.get(0)?, name: r.get(1)?, keywords: parse(r.get(2)?), topics: Vec::new() })
     })?;

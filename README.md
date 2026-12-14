@@ -18,12 +18,15 @@ Milestone **M6** (polish) is done. While the app is open it notices new bookmark
 
 Milestone **M7** (browser extension) is done. The BookmarkMap extension for Chrome, Edge, Brave, Vivaldi and Firefox shows whether the page you are on is saved already (where, since when, its topic, whether the link works) and saves it with one click, the right-click menu or Alt+Shift+B. Saved pages stay in BookmarkMap, with the text the tab showed, and appear in the app within a second. Until the extension is in the add-on stores, load it by hand: see Settings › Browser extension.
 
+Milestone **M8** (writing AI) is done. An optional second AI model (1.1 GB, downloaded only when you click) names your topics and themes in plain English ("Pasta recipes" instead of "pasta · rezept · sauce") and writes a one-sentence summary of a bookmark when you open it on the map. It runs on this computer like the first one. Settings can remove it again.
+
 ## Tech
 
 - [Tauri 2](https://tauri.app): Rust backend in `src-tauri/`, web UI in `src/`
 - React + TypeScript + Vite for the UI
 - SQLite (via `rusqlite`) for local storage, at `%APPDATA%\app.bookmarkmap.desktop\bookmarkmap.db` on Windows
 - [tract](https://github.com/sonos/tract) runs the AI model (pure Rust, nothing extra to install); the model is stored in `models\` next to the database
+- [candle](https://github.com/huggingface/candle) runs the optional writing AI (Qwen3-1.7B, also pure Rust)
 - [umap-rs](https://github.com/wilsonzlin/umap-rs) and [hdbscan](https://github.com/tom-whitehead/hdbscan) group the bookmarks into topics
 
 ## Development
@@ -58,6 +61,8 @@ cargo test understand_sample_of_this_computer -- --ignored --nocapture
 $env:BOOKMARKMAP_EVAL_DB = "C:\temp\eval.db"   # a separate test database, never the app's own
 cargo test build_eval_database -- --ignored --nocapture        # scans this computer into it and understands everything
 cargo test group_this_computers_bookmarks -- --ignored --nocapture
+$env:BOOKMARKMAP_WRITER_DIR = "$env:APPDATA\app.bookmarkmap.desktop\models\qwen3-1.7b"
+cargo test writes_names_and_summaries -- --ignored --nocapture    # sample names and a summary, with timings
 ```
 
 ## Project layout
@@ -78,6 +83,11 @@ src-tauri/src/       backend (Rust)
     mod.rs           the HTTP checker, shorter-link rescue, archive.org lookup
     page.rs          reading a page's language, title, description and text
     run.rs           background run with progress events and Stop
+  writer/            the optional writing AI: topic names, summaries (candle)
+    engine.rs        running the chat model, reusing the fixed part of each prompt
+    prompts.rs       what it is asked, with worked examples; tidying its answers
+    store.rs         what to name; keeping names and summaries
+    mod.rs           download, naming in the background, summaries
   understand/        the local AI: what each bookmark is about
     model.rs         the model files: pinned download, hash check
     embed.rs         running the model (text in, meaning fingerprint out)

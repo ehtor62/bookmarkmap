@@ -18,28 +18,27 @@ use sha2::{Digest, Sha256};
 /// Stored with each embedding, so a future model change recomputes them.
 pub const MODEL_ID: &str = "multilingual-e5-small-fp16/761b726";
 
-const REPOSITORY: &str = "Xenova/multilingual-e5-small";
-const REVISION: &str = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
-
+/// A model file to download: pinned to one exact version and checked
+/// against its SHA-256 hash.
 pub struct ModelFile {
     /// File name on this computer.
     pub local: &'static str,
-    /// Path in the Hugging Face repository.
-    remote: &'static str,
+    /// Where it is downloaded from (a fixed revision, never "main").
+    pub url: &'static str,
     pub size: u64,
-    sha256: &'static str,
+    pub sha256: &'static str,
 }
 
 pub const FILES: [ModelFile; 2] = [
     ModelFile {
         local: "model.onnx",
-        remote: "onnx/model_fp16.onnx",
+        url: "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/onnx/model_fp16.onnx",
         size: 235_336_732,
         sha256: "0e0fe349c99ea21c6f3aa273af21f7fb753c1e1174ef1647032029c2be3251c3",
     },
     ModelFile {
         local: "tokenizer.json",
-        remote: "tokenizer.json",
+        url: "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/tokenizer.json",
         size: 17_082_730,
         sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
     },
@@ -47,6 +46,15 @@ pub const FILES: [ModelFile; 2] = [
 
 pub fn download_size() -> u64 {
     FILES.iter().map(|f| f.size).sum()
+}
+
+pub fn is_installed(dir: &Path) -> bool {
+    files_installed(dir, &FILES)
+}
+
+/// Downloads this model's missing files.
+pub async fn download(dir: &Path, cancel: &AtomicBool, progress: impl Fn(u64, u64)) -> Result<(), DownloadError> {
+    download_files(dir, &FILES, cancel, progress).await
 }
 
 /// Where the model lives inside the app's data folder.
@@ -58,8 +66,9 @@ fn is_complete(dir: &Path, file: &ModelFile) -> bool {
     fs::metadata(dir.join(file.local)).is_ok_and(|m| m.len() == file.size)
 }
 
-pub fn is_installed(dir: &Path) -> bool {
-    FILES.iter().all(|f| is_complete(dir, f))
+/// Whether all of `files` are there, complete.
+pub fn files_installed(dir: &Path, files: &[ModelFile]) -> bool {
+    files.iter().all(|f| is_complete(dir, f))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,10 +83,11 @@ fn failed(e: impl std::fmt::Display) -> DownloadError {
     DownloadError::Failed(e.to_string())
 }
 
-/// Downloads the files that are missing. `progress` gets the bytes done
-/// and the total, counting files already there as done.
-pub async fn download(
+/// Downloads those of `files` that are missing. `progress` gets the bytes
+/// done and the total, counting files already there as done.
+pub async fn download_files(
     dir: &Path,
+    files: &[ModelFile],
     cancel: &AtomicBool,
     progress: impl Fn(u64, u64),
 ) -> Result<(), DownloadError> {
@@ -89,14 +99,13 @@ pub async fn download(
         .build()
         .map_err(failed)?;
 
-    let total = download_size();
-    let mut done: u64 = FILES.iter().filter(|f| is_complete(dir, f)).map(|f| f.size).sum();
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let mut done: u64 = files.iter().filter(|f| is_complete(dir, f)).map(|f| f.size).sum();
     progress(done, total);
 
-    for file in FILES.iter().filter(|f| !is_complete(dir, f)) {
-        let url = format!("https://huggingface.co/{REPOSITORY}/resolve/{REVISION}/{}", file.remote);
+    for file in files.iter().filter(|f| !is_complete(dir, f)) {
         let part = dir.join(format!("{}.part", file.local));
-        let result = fetch(&client, &url, &part, file, cancel, |n| progress(done + n, total)).await;
+        let result = fetch(&client, file.url, &part, file, cancel, |n| progress(done + n, total)).await;
         if let Err(e) = result {
             let _ = fs::remove_file(&part);
             return Err(e);

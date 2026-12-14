@@ -153,6 +153,24 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE pages ADD COLUMN from_tab INTEGER NOT NULL DEFAULT 0;
     "#,
+    // v11: names and summaries written by the optional writing AI. Names are
+    // also kept by what they were made from, so a regrouping that finds the
+    // same topic again reuses its name instead of writing it anew.
+    r#"
+    ALTER TABLE topics ADD COLUMN ai_name TEXT;
+    ALTER TABLE themes ADD COLUMN ai_name TEXT;
+    CREATE TABLE ai_names (
+        input_hash TEXT PRIMARY KEY,   -- model, prompt and input
+        name       TEXT    NOT NULL,
+        made_at    INTEGER NOT NULL    -- unix ms
+    );
+    CREATE TABLE ai_summaries (
+        bookmark_id INTEGER PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+        input_hash  TEXT    NOT NULL,  -- model, prompt and page text
+        text        TEXT    NOT NULL,
+        made_at     INTEGER NOT NULL   -- unix ms
+    );
+    "#,
 ];
 
 /// The schema version this build of the app expects.

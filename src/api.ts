@@ -147,6 +147,36 @@ export function onUnderstandFinished(handler: (f: UnderstandFinished) => void): 
   return listen<UnderstandFinished>("understand-finished", (e) => handler(e.payload));
 }
 
+// The optional writing AI: names topics and themes, summarises bookmarks.
+export interface WriterStatus {
+  modelInstalled: boolean;
+  downloadBytes: number;
+  running: boolean;
+  /** Topics with an AI name, of all topics. */
+  named: number;
+  topics: number;
+}
+
+export interface WriterProgress {
+  phase: "download" | "naming";
+  done: number;
+  total: number;
+}
+
+export interface WriterFinished {
+  phase: "download" | "naming";
+  cancelled: boolean;
+  error: string | null;
+}
+
+export function onWriterProgress(handler: (p: WriterProgress) => void): Promise<UnlistenFn> {
+  return listen<WriterProgress>("writer-progress", (e) => handler(e.payload));
+}
+
+export function onWriterFinished(handler: (f: WriterFinished) => void): Promise<UnlistenFn> {
+  return listen<WriterFinished>("writer-finished", (e) => handler(e.payload));
+}
+
 export interface TopicInfo {
   id: number;
   name: string;
@@ -172,7 +202,7 @@ export interface TopicsOverview {
 }
 
 export interface TopicsUpdated {
-  what: "grouped" | "placed" | "nothing";
+  what: "grouped" | "placed" | "named" | "nothing";
   error: string | null;
 }
 
@@ -262,6 +292,13 @@ export const api = {
   cancelLinkCheck: () => invoke<void>("cancel_link_check"),
   linkCheckRunning: () => invoke<boolean>("link_check_running"),
   understandingStatus: () => invoke<UnderstandStatus>("understanding_status"),
+  writerStatus: () => invoke<WriterStatus>("writer_status"),
+  /** Downloads the writing AI if `download`, then names unnamed topics. */
+  startWriter: (download: boolean) => invoke<void>("start_writer", { download }),
+  cancelWriter: () => invoke<void>("cancel_writer"),
+  removeWriter: () => invoke<void>("remove_writer"),
+  /** One sentence by the writing AI; null if the page gave too little text. */
+  bookmarkSummary: (id: number) => invoke<string | null>("bookmark_summary", { id }),
   /** Downloads the AI model first if needed: only call after the user agreed. */
   startUnderstanding: () => invoke<void>("start_understanding"),
   cancelUnderstanding: () => invoke<void>("cancel_understanding"),

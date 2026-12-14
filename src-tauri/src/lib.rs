@@ -9,6 +9,7 @@ mod sources;
 mod topics;
 mod understand;
 mod watch;
+mod writer;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -212,6 +213,35 @@ fn understanding_status(db: State<'_, Db>, ai: State<'_, UnderstandState>) -> Re
     with_db(&db, |conn| ai.status(conn))
 }
 
+#[tauri::command(async)]
+fn writer_status(db: State<'_, Db>, writer: State<'_, writer::WriterState>) -> Result<writer::Status, String> {
+    with_db(&db, |conn| writer.status(conn))
+}
+
+/// Downloads the writing AI if `download` (the UI asks first), then names
+/// the topics and themes that have no AI name yet.
+#[tauri::command]
+fn start_writer(app: tauri::AppHandle, download: bool) -> Result<(), String> {
+    writer::start(&app, download)
+}
+
+#[tauri::command]
+fn cancel_writer(writer: State<'_, writer::WriterState>) {
+    writer.cancel();
+}
+
+#[tauri::command(async)]
+fn remove_writer(app: tauri::AppHandle) -> Result<(), String> {
+    writer::remove(&app)
+}
+
+/// A bookmark's one-sentence summary by the writing AI (a few seconds the
+/// first time). `None` if the page gave too little text.
+#[tauri::command(async)]
+fn bookmark_summary(app: tauri::AppHandle, id: i64) -> Result<Option<String>, String> {
+    writer::summary(&app, id)
+}
+
 /// Downloads the AI model if needed (the UI asks first), then works out
 /// what new or changed bookmarks are about.
 #[tauri::command]
@@ -285,17 +315,21 @@ pub fn run() {
             app.manage(Db(Mutex::new(conn)));
             app.manage(LinkCheckState::default());
             app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
+            app.manage(writer::WriterState::new(writer::model::dir(&data_dir)));
             app.manage(TopicsState::default());
             app.manage(watch::WatchState::default());
             if let Err(e) = watch::restart(app.handle()) {
                 eprintln!("Could not watch the browsers' bookmark files: {e}");
             }
+            // Name topics left unnamed (e.g. the app closed while naming).
+            let _ = writer::start(app.handle(), false);
             // Free the AI model's memory when it has been idle for a while.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                     handle.state::<UnderstandState>().unload_if_idle();
+                    handle.state::<writer::WriterState>().unload_if_idle();
                 }
             });
             Ok(())
@@ -322,6 +356,11 @@ pub fn run() {
             start_understanding,
             cancel_understanding,
             search_by_meaning,
+            writer_status,
+            start_writer,
+            cancel_writer,
+            remove_writer,
+            bookmark_summary,
             topics_overview,
             regroup_topics,
             topic_map,
