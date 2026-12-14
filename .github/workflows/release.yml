@@ -3,6 +3,12 @@ name: Release
 # Runs when a version tag like v0.2.0 is pushed. Builds the Windows
 # installers and attaches them to a draft GitHub release, which stays
 # private until it is published by hand on GitHub.
+#
+# The installers are signed for the app's updater with the private key in
+# the TAURI_SIGNING_PRIVATE_KEY secret (and its password in
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD). The release also gets latest.json,
+# which installed copies read to find the new version once the release is
+# published.
 on:
   push:
     tags: ["v*"]
@@ -46,11 +52,18 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          args: --config src-tauri/tauri.release.conf.json
+          includeUpdaterJson: true
+          # Installed copies update with the per-user .exe installer.
+          updaterJsonPreferNsis: true
           tagName: ${{ github.ref_name }}
           releaseName: BookmarkMap ${{ github.ref_name }}
           releaseBody: |
             Windows installers: the .exe installs for your user only (no administrator rights needed); the .msi installs for everyone on the computer.
             The installers are not signed yet, so Windows SmartScreen may warn before the first start ("More info" › "Run anyway").
+            Installed copies of BookmarkMap find this version by themselves once this release is published, and install it when you say so.
           releaseDraft: true
           prerelease: false

@@ -9,6 +9,7 @@ mod sources;
 mod topics;
 mod tray;
 mod understand;
+mod update;
 mod watch;
 mod writer;
 
@@ -155,6 +156,29 @@ fn set_background_checks(db: State<'_, Db>, enabled: bool) -> Result<(), String>
 fn set_keep_in_tray(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
     tray::set_keep_running(&app, enabled).map_err(|e| format!("Could not show the icon: {e}"))?;
     with_db(&db, |conn| library::set_keep_in_tray(conn, enabled))
+}
+
+#[tauri::command(async)]
+fn set_check_updates(db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    with_db(&db, |conn| library::set_check_updates(conn, enabled))
+}
+
+/// Asks GitHub whether there is a newer version of BookmarkMap.
+#[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> Result<Option<update::UpdateInfo>, String> {
+    update::check(&app).await
+}
+
+/// A newer version found by an earlier check (e.g. the quiet one at start).
+#[tauri::command]
+fn found_update(app: tauri::AppHandle) -> Option<update::UpdateInfo> {
+    update::found(&app)
+}
+
+/// Downloads and installs the newer version; BookmarkMap then restarts.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    update::install(&app).await
 }
 
 /// Rechecking in the background: how many links are due, how many broke.
@@ -330,6 +354,7 @@ pub fn run() {
         // (perhaps hidden in the notification area).
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_window(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // %APPDATA%\app.bookmarkmap.desktop on Windows; the matching
@@ -351,6 +376,7 @@ pub fn run() {
             app.manage(TopicsState::default());
             app.manage(linkcheck::background::BackgroundState::default());
             app.manage(tray::TrayState::default());
+            app.manage(update::UpdateState::default());
             app.manage(watch::WatchState::default());
             if let Err(e) = watch::restart(app.handle()) {
                 eprintln!("Could not watch the browsers' bookmark files: {e}");
@@ -364,6 +390,8 @@ pub fn run() {
             }
             // Recheck due links a few at a time while the app runs.
             linkcheck::background::spawn(app.handle().clone());
+            // Look for a newer version now and then (not in development builds).
+            update::spawn(app.handle().clone());
             // Free the AI model's memory when it has been idle for a while.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -393,6 +421,10 @@ pub fn run() {
             set_keep_in_tray,
             background_check_status,
             mark_broken_seen,
+            set_check_updates,
+            check_for_update,
+            found_update,
+            install_update,
             extension_folder,
             export_bookmarks,
             start_link_check,

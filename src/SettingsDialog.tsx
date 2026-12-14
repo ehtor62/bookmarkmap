@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, AppStatus, Settings } from "./api";
+import { api, AppStatus, Settings, UpdateInfo } from "./api";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -12,6 +12,10 @@ interface SettingsDialogProps {
   writerInstalled: boolean;
   writerBusy: boolean;
   onRemoveWriter: () => void;
+  /** Installs the newer version found here; BookmarkMap then restarts. */
+  onInstallUpdate: () => void;
+  /** An update is being installed. */
+  updating: boolean;
 }
 
 /** How often links are checked again, in days. */
@@ -25,6 +29,8 @@ export function SettingsDialog({
   writerInstalled,
   writerBusy,
   onRemoveWriter,
+  onInstallUpdate,
+  updating,
 }: SettingsDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
@@ -40,6 +46,27 @@ export function SettingsDialog({
 
   const [folderError, setFolderError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // Checking for a newer version by hand.
+  const [updateCheck, setUpdateCheck] = useState<
+    { state: "checking" } | { state: "newest" } | { state: "found"; update: UpdateInfo } | { state: "error"; text: string } | null
+  >(null);
+  useEffect(() => {
+    if (!open) return;
+    // Show a version found by the daily check right away.
+    api
+      .foundUpdate()
+      .then((update) => setUpdateCheck(update ? { state: "found", update } : null))
+      .catch(() => {});
+  }, [open]);
+  const checkForUpdate = async () => {
+    setUpdateCheck({ state: "checking" });
+    try {
+      const update = await api.checkForUpdate();
+      setUpdateCheck(update ? { state: "found", update } : { state: "newest" });
+    } catch (e) {
+      setUpdateCheck({ state: "error", text: String(e) });
+    }
+  };
   const showExtensionFolder = async () => {
     try {
       const folder = await api.extensionFolder();
@@ -173,6 +200,49 @@ export function SettingsDialog({
             </span>
           </span>
         </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Updates</legend>
+        <label className="setting">
+          <input
+            type="checkbox"
+            checked={settings.checkUpdates}
+            onChange={(e) => onChange({ ...settings, checkUpdates: e.currentTarget.checked })}
+          />
+          <span>
+            Check for new versions once a day
+            <span className="muted small">
+              Asks GitHub, where BookmarkMap is published, whether there is a newer version. Nothing about you or your
+              bookmarks is sent. New versions are only installed when you say so.
+            </span>
+          </span>
+        </label>
+        <div className="settings-update">
+          <button
+            className="secondary compact"
+            onClick={checkForUpdate}
+            disabled={updateCheck?.state === "checking" || updating}
+          >
+            {updateCheck?.state === "checking" ? "Checking…" : "Check now"}
+          </button>
+          {updateCheck?.state === "newest" && (
+            <span className="small">You have the newest version{status ? ` (${status.version})` : ""}.</span>
+          )}
+          {updateCheck?.state === "error" && <span className="small error-text">{updateCheck.text}</span>}
+        </div>
+        {updateCheck?.state === "found" && (
+          <div className="settings-update-found">
+            <p className="small">
+              <strong>BookmarkMap {updateCheck.update.version}</strong> is available (you have{" "}
+              {updateCheck.update.currentVersion}).
+            </p>
+            {updateCheck.update.notes && <p className="small update-notes">{updateCheck.update.notes}</p>}
+            <button className="primary compact" onClick={onInstallUpdate} disabled={updating}>
+              Install and restart
+            </button>
+          </div>
+        )}
       </fieldset>
 
       <fieldset>

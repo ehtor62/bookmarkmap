@@ -1158,3 +1158,27 @@ button.danger {
   white-space: nowrap;
   font-weight: 600;
 }
+
+.settings-update {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.settings-update-found {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--info-bg);
+}
+
+.settings-update-found p {
+  margin: 0 0 8px;
+}
+
+.update-notes {
+  white-space: pre-line;
+  max-height: 140px;
+  overflow-y: auto;
+}

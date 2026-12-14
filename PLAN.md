@@ -109,6 +109,14 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - Names are kept by what they were made from (model, prompt, keywords and the titles nearest the topic's middle), so a regrouping that finds the same topic again reuses its name. The keyword name stays as a fallback and is still shown under the topic.
 - The model takes about 1.5 GB of memory while writing and is let go after three idle minutes.
 
+## Updates
+
+- Done (M10): the Tauri updater. Each GitHub release gets `latest.json`, which names the newest version and its installer with a signature. Installed copies read it from `releases/latest/download/latest.json`, which only points at published releases, so a draft release stays invisible until it is published by hand.
+- Updates are signed with a private key that only the maintainer has (a password-protected file, and two GitHub secrets for the release workflow: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Its public half is in `tauri.conf.json`; the app refuses an installer that isn't signed with it. If the private key is lost, installed copies can't be updated any more and need a manual reinstall.
+- Only the release workflow makes the signed update files (`tauri.release.conf.json`), so local builds and the normal CI build need no key.
+- The app checks quietly a minute after it starts and once a day while it runs (a setting, on by default; never in development builds). A newer version is offered in a notice and in Settings with its release notes; nothing is installed until the user clicks "Install and restart". On Windows the per-user installer then runs with a small progress window and starts the new version.
+- The first release with the updater (v0.1.0) has to be installed by hand; later versions arrive by themselves.
+
 ## Background rechecks
 
 - Done (M9): while BookmarkMap runs, it checks 40 due links every 10 minutes, 4 at a time, so the library stays current without a long check (about 240 links an hour; a library of 5,000 links rechecked every 30 days needs about 170 a day). New links come first, so the AI can read them soon, then those checked longest ago. The first round waits two minutes after the app starts.
@@ -155,7 +163,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 
 ### Before a public release
 - Windows code-signing certificate, so users don't see SmartScreen warnings
-- Auto-updates (Tauri updater)
+- [x] M10 Auto-updates: installed copies find new versions on GitHub Releases and install them when the user says so
 - Choose a license and decide whether the project is open source
 
 ## Development setup (Windows)

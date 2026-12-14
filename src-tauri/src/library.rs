@@ -29,6 +29,7 @@ const SETTING_RECHECK_DAYS: &str = "recheck_days";
 const SETTING_BROWSER_EXTENSION: &str = "browser_extension";
 const SETTING_BACKGROUND_CHECKS: &str = "background_checks";
 const SETTING_KEEP_IN_TRAY: &str = "keep_in_tray";
+const SETTING_CHECK_UPDATES: &str = "check_updates";
 /// Links that broke before this time (unix ms) were already shown to the user.
 const SETTING_BROKEN_SEEN_AT: &str = "broken_seen_at";
 /// Link statuses that mean the link works.
@@ -128,6 +129,8 @@ pub struct Settings {
     pub background_checks: bool,
     /// Closing the window keeps the app running in the notification area.
     pub keep_in_tray: bool,
+    /// Look for new versions of BookmarkMap on GitHub once a day.
+    pub check_updates: bool,
 }
 
 /// A link that is due to be checked.
@@ -545,7 +548,12 @@ pub fn settings(conn: &Connection) -> Result<Settings> {
         browser_extension: setting(conn, SETTING_BROWSER_EXTENSION)?.as_deref() != Some("0"),
         background_checks: setting(conn, SETTING_BACKGROUND_CHECKS)?.as_deref() != Some("0"),
         keep_in_tray: setting(conn, SETTING_KEEP_IN_TRAY)?.as_deref() == Some("1"),
+        check_updates: setting(conn, SETTING_CHECK_UPDATES)?.as_deref() != Some("0"),
     })
+}
+
+pub fn set_check_updates(conn: &Connection, enabled: bool) -> Result<()> {
+    set_setting(conn, SETTING_CHECK_UPDATES, if enabled { "1" } else { "0" })
 }
 
 pub fn set_background_checks(conn: &Connection, enabled: bool) -> Result<()> {
@@ -826,11 +834,12 @@ mod tests {
         let (_d, conn) = setup();
         let s = settings(&conn).unwrap();
         assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30 && s.browser_extension);
-        assert!(s.background_checks && !s.keep_in_tray);
+        assert!(s.background_checks && !s.keep_in_tray && s.check_updates);
         set_background_checks(&conn, false).unwrap();
         set_keep_in_tray(&conn, true).unwrap();
+        set_check_updates(&conn, false).unwrap();
         let s = settings(&conn).unwrap();
-        assert!(!s.background_checks && s.keep_in_tray);
+        assert!(!s.background_checks && s.keep_in_tray && !s.check_updates);
         set_watch_browsers(&conn, false).unwrap();
         set_recheck_days(&conn, 0).unwrap();
         let s = settings(&conn).unwrap();

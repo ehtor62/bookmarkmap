@@ -15,6 +15,10 @@ import {
   onWriterFinished,
   onBackgroundCheck,
   BackgroundStatus,
+  onUpdateAvailable,
+  onUpdateProgress,
+  UpdateInfo,
+  UpdateProgress,
   onWriterProgress,
   WriterProgress,
   WriterStatus,
@@ -181,7 +185,10 @@ function App() {
     browserExtension: true,
     backgroundChecks: true,
     keepInTray: false,
+    checkUpdates: true,
   });
+  // Installing a newer version of BookmarkMap.
+  const [updating, setUpdating] = useState<UpdateProgress | "starting" | null>(null);
   // Rechecking links quietly in the background.
   const [background, setBackground] = useState<BackgroundStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -222,6 +229,30 @@ function App() {
     setSources(s);
     setBookmarks(b);
   }, []);
+
+  /** Downloads and installs a newer version; BookmarkMap then restarts. */
+  const installUpdate = useCallback(async () => {
+    setUpdating("starting");
+    setNotice(null);
+    try {
+      await api.installUpdate();
+    } catch (e) {
+      setUpdating(null);
+      setNotice({ kind: "error", text: String(e) });
+    }
+  }, []);
+
+  /** Offers a newer version found by the daily check. */
+  const offerUpdate = useCallback(
+    (u: UpdateInfo) => {
+      setNotice({
+        kind: "info",
+        text: `BookmarkMap ${u.version} is available (you have ${u.currentVersion}). Settings shows what's new.`,
+        action: { label: "Install and restart", run: () => installUpdate() },
+      });
+    },
+    [installUpdate],
+  );
 
   const refreshBackground = useCallback(async () => {
     const status = await api.backgroundCheckStatus();
@@ -500,6 +531,20 @@ function App() {
     };
   }, [reload, understandIfReady, refreshBackground]);
 
+  // A newer version of BookmarkMap: offer it, and show the download.
+  useEffect(() => {
+    api
+      .foundUpdate()
+      .then((u) => u && offerUpdate(u))
+      .catch(() => {});
+    const availableSub = onUpdateAvailable(offerUpdate);
+    const progressSub = onUpdateProgress(setUpdating);
+    return () => {
+      availableSub.then((un) => un());
+      progressSub.then((un) => un());
+    };
+  }, [offerUpdate]);
+
   // Rechecks in the background: say when links stopped working.
   useEffect(() => {
     refreshBackground()
@@ -599,6 +644,7 @@ function App() {
         refreshBackground().catch(() => {});
       }
       if (next.keepInTray !== before.keepInTray) await api.setKeepInTray(next.keepInTray);
+      if (next.checkUpdates !== before.checkUpdates) await api.setCheckUpdates(next.checkUpdates);
     } catch (e) {
       setSettings(before);
       setNotice({ kind: "error", text: String(e) });
@@ -755,6 +801,19 @@ function App() {
           text={understandProgressText(aiProgress)}
           ratio={aiProgress && aiProgress.total ? aiProgress.done / aiProgress.total : 0}
           onStop={() => api.cancelUnderstanding()}
+        />
+      )}
+      {updating && (
+        <ProgressBar
+          text={
+            updating === "starting"
+              ? "Downloading the update…"
+              : updating.total !== null && updating.done >= updating.total
+                ? "Installing the update… BookmarkMap will restart."
+                : `Downloading the update… ${formatBytes(updating.done)}` +
+                  (updating.total !== null ? ` of ${formatBytes(updating.total)}` : "")
+          }
+          ratio={updating !== "starting" && updating.total ? updating.done / updating.total : null}
         />
       )}
       {writer?.running && (
@@ -932,6 +991,11 @@ function App() {
           writerInstalled={writer?.modelInstalled ?? false}
           writerBusy={writer?.running ?? false}
           onRemoveWriter={removeWriter}
+          onInstallUpdate={() => {
+            setSettingsOpen(false);
+            installUpdate();
+          }}
+          updating={updating !== null}
         />
         <ExportDialog
           open={exportOpen}

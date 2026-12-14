@@ -77,6 +77,29 @@ export interface Settings {
   backgroundChecks: boolean;
   /** Closing the window keeps the app running in the notification area. */
   keepInTray: boolean;
+  /** Look for new versions of BookmarkMap on GitHub once a day. */
+  checkUpdates: boolean;
+}
+
+/** A newer version of BookmarkMap. */
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  /** What's new, as written in the release. */
+  notes: string | null;
+}
+
+export interface UpdateProgress {
+  done: number;
+  total: number | null;
+}
+
+export function onUpdateAvailable(handler: (u: UpdateInfo) => void): Promise<UnlistenFn> {
+  return listen<UpdateInfo>("update-available", (e) => handler(e.payload));
+}
+
+export function onUpdateProgress(handler: (p: UpdateProgress) => void): Promise<UnlistenFn> {
+  return listen<UpdateProgress>("update-progress", (e) => handler(e.payload));
 }
 
 /** Rechecking links quietly in the background. */
@@ -313,6 +336,13 @@ export const api = {
   setBackgroundChecks: (enabled: boolean) => invoke<void>("set_background_checks", { enabled }),
   setKeepInTray: (enabled: boolean) => invoke<void>("set_keep_in_tray", { enabled }),
   backgroundCheckStatus: () => invoke<BackgroundStatus>("background_check_status"),
+  setCheckUpdates: (enabled: boolean) => invoke<void>("set_check_updates", { enabled }),
+  /** Asks GitHub for a newer version; null when this is the newest. */
+  checkForUpdate: () => invoke<UpdateInfo | null>("check_for_update"),
+  /** A newer version found by an earlier check. */
+  foundUpdate: () => invoke<UpdateInfo | null>("found_update"),
+  /** Downloads and installs the newer version; BookmarkMap then restarts. */
+  installUpdate: () => invoke<void>("install_update"),
   /** The user has seen the links that stopped working. */
   markBrokenSeen: () => invoke<void>("mark_broken_seen"),
   extensionFolder: () => invoke<string>("extension_folder"),

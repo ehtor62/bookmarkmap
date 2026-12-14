@@ -22,6 +22,8 @@ Milestone **M8** (writing AI) is done. An optional second AI model (1.1 GB, down
 
 Milestone **M9** (background rechecks) is done. While BookmarkMap is open, it quietly rechecks a few due links every 10 minutes and tells you when a link that used to work has stopped working. If you like, it keeps running in the notification area when you close the window.
 
+Milestone **M10** (auto-updates) is done. BookmarkMap looks for new versions on GitHub once a day and installs them when you say so. Updates are signed, and the app refuses one that isn't.
+
 ## Tech
 
 - [Tauri 2](https://tauri.app): Rust backend in `src-tauri/`, web UI in `src/`
@@ -41,7 +43,13 @@ pnpm tauri dev      # run the app with live reload
 pnpm tauri build    # build the installers into src-tauri/target/release/bundle
 ```
 
-To publish a release, push a version tag (for example `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions builds the installers and attaches them to a draft release; publish it by hand on GitHub. The installers are not code-signed yet, so Windows SmartScreen warns before the first start.
+To publish a release:
+
+1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (all three the same).
+2. Push a version tag (for example `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions builds the installers, signs them for the updater and attaches them and `latest.json` to a draft release.
+3. Publish the draft by hand on GitHub. Installed copies find the new version within a day (or at once with Settings › Check now).
+
+Signing updates needs two repository secrets (GitHub › Settings › Secrets and variables › Actions): `TAURI_SIGNING_PRIVATE_KEY` (the contents of the private key file made by `pnpm tauri signer generate`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the key file safe: without it, installed copies can't be updated. The installers are not code-signed for Windows yet, so SmartScreen warns before the first start.
 
 To try the browser extension while developing: run the app once (it registers itself with the browsers), then load the `extension` folder in `chrome://extensions` or `edge://extensions` with "Developer mode" and "Load unpacked". The extension's id is fixed by the `key` in its manifest, so the app accepts it.
 
@@ -81,6 +89,7 @@ src-tauri/src/       backend (Rust)
   saved.rs           pages saved with the browser extension
   watch.rs           noticing changes to the browsers' bookmark files
   tray.rs            the icon in the notification area (keep running when closed)
+  update.rs          finding and installing new versions (Tauri updater)
   linkcheck/         checking whether links still work
     background.rs    rechecking due links a few at a time while the app runs
     classify.rs      what an answer means (pure rules, no network)
