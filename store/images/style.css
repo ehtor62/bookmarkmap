@@ -1,0 +1,269 @@
+/* Store images: a headline on the left, a browser window on the right. */
+:root {
+  --navy: #1b2230;
+  --navy-2: #252e3f;
+  --ink: #e8ecf2;
+  --ink-2: #aab3c2;
+  --blue: #338ced;
+  --orange: #f47230;
+  --green: #00b894;
+  --gold: #f2a600;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  overflow: hidden;
+}
+
+body.shot {
+  width: 1280px;
+  height: 800px;
+  background: radial-gradient(1200px 700px at 85% 110%, #24324a 0%, var(--navy) 60%);
+  color: var(--ink);
+  display: grid;
+  grid-template-columns: 400px 1fr;
+  align-items: center;
+  padding: 0 0 0 64px;
+}
+
+.pitch h1 {
+  font-size: 44px;
+  line-height: 1.12;
+  font-weight: 700;
+  margin: 18px 0 18px;
+  letter-spacing: -0.5px;
+}
+
+.pitch p {
+  font-size: 21px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  margin: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.brand img {
+  width: 40px;
+  height: 40px;
+}
+
+/* The browser window, cut off at the right and bottom edges. */
+.window {
+  position: relative;
+  justify-self: end;
+  width: 790px;
+  height: 680px;
+  margin-top: 120px;
+  border-radius: 12px 0 0 0;
+  background: #ffffff;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  color: #1c2330;
+}
+
+.tabs {
+  height: 40px;
+  background: #dfe3e9;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 12px;
+  gap: 4px;
+}
+
+.tab {
+  height: 32px;
+  width: 230px;
+  border-radius: 8px 8px 0 0;
+  background: #ffffff;
+  font-size: 13px;
+  padding: 7px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab.back {
+  background: transparent;
+  color: #5d6778;
+}
+
+.bar {
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid #e1e5eb;
+}
+
+.nav {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #c2c8d1;
+}
+
+.address {
+  flex: 1;
+  height: 30px;
+  border-radius: 15px;
+  background: #f0f2f5;
+  font-size: 14px;
+  padding: 5px 14px;
+  color: #3c4656;
+}
+
+.address b {
+  font-weight: 400;
+  color: #1c2330;
+}
+
+.button {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+}
+
+.button.active {
+  background: #e3e8f0;
+}
+
+.button img {
+  width: 20px;
+  height: 20px;
+}
+
+.badge {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: #1d7a46;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.dots {
+  width: 18px;
+  text-align: center;
+  color: #5d6778;
+  font-weight: 700;
+}
+
+/* A made-up article behind the popup. */
+.page {
+  padding: 36px 56px;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.page .kicker {
+  font-family: "Segoe UI", sans-serif;
+  font-size: 13px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #9a5b00;
+}
+
+.page h2 {
+  font-size: 34px;
+  line-height: 1.15;
+  margin: 10px 0 16px;
+  max-width: 520px;
+}
+
+.page p {
+  font-size: 17px;
+  line-height: 1.6;
+  color: #3c4656;
+  max-width: 520px;
+  margin: 0 0 14px;
+}
+
+.page a {
+  color: #2a5db0;
+}
+
+.photo {
+  width: 520px;
+  height: 150px;
+  border-radius: 8px;
+  margin: 6px 0 18px;
+  background:
+    radial-gradient(60px 50px at 30% 55%, #e9d3ad 60%, transparent 62%),
+    radial-gradient(80px 60px at 62% 48%, #d9b98a 60%, transparent 62%),
+    linear-gradient(135deg, #f3e7d3, #e4cfae);
+}
+
+/* The real popup, drawn in a frame and anchored under its button. */
+.popup {
+  position: absolute;
+  top: 82px;
+  right: 46px;
+  width: 340px;
+  height: 200px;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  background: #fff;
+}
+
+/* A right-click menu. */
+.menu {
+  position: absolute;
+  left: 300px;
+  top: 360px;
+  width: 290px;
+  padding: 6px 0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  font-family: "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+
+.menu div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px 7px 42px;
+}
+
+.menu hr {
+  border: 0;
+  border-top: 1px solid #e1e5eb;
+  margin: 6px 0;
+}
+
+.menu .pick {
+  background: #e5eefc;
+  padding-left: 14px;
+  font-weight: 600;
+}
+
+.menu .pick img {
+  width: 18px;
+  height: 18px;
+}
+

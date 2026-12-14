@@ -193,3 +193,8 @@ kbd {
   border: 1px solid var(--border);
   border-radius: 4px;
 }
+
+.status a {
+  color: var(--accent);
+  font-weight: 600;
+}

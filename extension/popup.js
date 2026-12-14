@@ -4,6 +4,7 @@
 
 const { ext } = BM;
 const $ = (id) => document.getElementById(id);
+const APP_DOWNLOAD = "https://github.com/ehtor62/bookmarkmap/releases/latest";
 
 const HEALTH = {
   ok: ["Works", "ok"],
@@ -92,7 +93,13 @@ function showError(error) {
       "Install the BookmarkMap app and open it once. In its Settings, “Save pages from the browser extension” must be on. Then try again.",
       "small",
     );
-    showStatus("problem", p, how);
+    const get = el("p", null, "small");
+    const link = el("a", "Download BookmarkMap for Windows");
+    link.href = APP_DOWNLOAD;
+    link.target = "_blank";
+    link.rel = "noopener";
+    get.append(link);
+    showStatus("problem", p, how, get);
   } else {
     showStatus("problem", el("p", String(error?.message ?? error)));
   }

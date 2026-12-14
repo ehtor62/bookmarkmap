@@ -23,9 +23,13 @@ use crate::{db, now_ms, saved};
 
 /// The name the extension asks for (lower case, dots allowed).
 pub const HOST_NAME: &str = "app.bookmarkmap.host";
-/// The extension's id in Chrome, Edge and other Chromium browsers, fixed by
-/// the `key` in `extension/manifest.json`.
+/// The extension's id when loaded by hand ("Load unpacked"), fixed by the
+/// `key` in `extension/manifest.json`.
 pub const CHROMIUM_EXTENSION_ID: &str = "cplnjdafpmeplpmlnbdeoeibhjggckah";
+/// Every Chromium id that may talk to the app. The Chrome Web Store and Edge
+/// Add-ons each give the extension an id of their own on its first upload;
+/// add those here (README: "Publishing the extension").
+pub const CHROMIUM_EXTENSION_IDS: &[&str] = &[CHROMIUM_EXTENSION_ID];
 /// The extension's id in Firefox (`browser_specific_settings` in the manifest).
 pub const FIREFOX_EXTENSION_ID: &str = "extension@bookmarkmap.app";
 /// Same as `identifier` in `tauri.conf.json`: names the data folder.
@@ -168,7 +172,9 @@ fn manifest(exe: &Path, firefox: bool) -> Value {
     if firefox {
         m["allowed_extensions"] = json!([FIREFOX_EXTENSION_ID]);
     } else {
-        m["allowed_origins"] = json!([format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/")]);
+        let origins: Vec<String> =
+            CHROMIUM_EXTENSION_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect();
+        m["allowed_origins"] = json!(origins);
     }
     m
 }
@@ -290,7 +296,13 @@ mod tests {
         let chromium = manifest(exe, false);
         assert_eq!(chromium["name"], HOST_NAME);
         assert_eq!(chromium["type"], "stdio");
-        assert_eq!(chromium["allowed_origins"], json!(["chrome-extension://cplnjdafpmeplpmlnbdeoeibhjggckah/"]));
+        let origins = chromium["allowed_origins"].as_array().unwrap();
+        assert_eq!(origins[0], "chrome-extension://cplnjdafpmeplpmlnbdeoeibhjggckah/");
+        assert_eq!(origins.len(), CHROMIUM_EXTENSION_IDS.len());
+        for id in CHROMIUM_EXTENSION_IDS {
+            // Chromium ids are 32 letters a–p.
+            assert!(id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)), "{id}");
+        }
         assert!(chromium.get("allowed_extensions").is_none());
         assert_eq!(manifest(exe, true)["allowed_extensions"], json!([FIREFOX_EXTENSION_ID]));
     }

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>BookmarkMap store screenshot</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <!-- Drawn by render.cjs at 1280 × 800: screenshot.html?n=1, 2 or 3. -->
+  <body class="shot">
+    <div class="pitch">
+      <div class="brand"><img src="../../src-tauri/icons/app-icon.svg" alt="" />BookmarkMap</div>
+      <h1 id="headline"></h1>
+      <p id="sub"></p>
+    </div>
+
+    <div class="window">
+      <div class="tabs">
+        <div class="tab">Sourdough starter from scratch</div>
+        <div class="tab back">Rye bread, step by step</div>
+      </div>
+      <div class="bar">
+        <span class="nav"></span>
+        <span class="nav"></span>
+        <div class="address">https://www.example.com/<b>baking/sourdough-starter</b></div>
+        <span class="button" id="button"><img src="../../extension/icons/32.png" alt="" /></span>
+        <span class="dots">⋮</span>
+      </div>
+      <div class="page">
+        <div class="kicker">Baking at home</div>
+        <h2>Sourdough starter from scratch: a five-day guide</h2>
+        <div class="photo"></div>
+        <p>
+          All you need is flour, water and a jar. Feed the starter once a day, and by day five it should double within
+          a few hours of feeding.
+        </p>
+        <p>
+          Once it is lively, try our <a id="link">rye bread recipe</a> or keep it in the fridge between bakes and feed
+          it once a week.
+        </p>
+      </div>
+    </div>
+
+    <script>
+      const SHOTS = {
+        1: {
+          headline: "Save any page with one click",
+          sub: "Or press Alt+Shift+B. BookmarkMap sorts it into a topic with your other bookmarks and keeps an eye on the link.",
+          popup: "new",
+        },
+        2: {
+          headline: "Bookmarked it before? You'll see it at once",
+          sub: "Where you saved it, since when, its topic, and whether the link still works. In every browser you use.",
+          popup: "saved",
+        },
+        3: {
+          headline: "Save links without opening them",
+          sub: "Right-click a link. BookmarkMap reads the page later. Your browsers' bookmarks stay as they are.",
+          menu: true,
+        },
+      };
+      const shot = SHOTS[new URLSearchParams(location.search).get("n") ?? "1"];
+      document.getElementById("headline").textContent = shot.headline;
+      document.getElementById("sub").textContent = shot.sub;
+      const win = document.querySelector(".window");
+
+      if (shot.popup) {
+        document.getElementById("button").classList.add("active");
+        const frame = document.createElement("iframe");
+        frame.className = "popup";
+        frame.src = `.popup-frame.html?state=${shot.popup}`;
+        win.append(frame);
+        addEventListener("message", (e) => {
+          if (e.data?.popupHeight) frame.style.height = `${e.data.popupHeight}px`;
+        });
+      }
+
+      if (shot.menu) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = "✓";
+        document.getElementById("button").append(badge);
+        const link = document.getElementById("link");
+        link.style.background = "#dce7fb";
+        const menu = document.createElement("div");
+        menu.className = "menu";
+        const items = ["Open link in new tab", "Open link in new window", "Copy link address", "-", "save"];
+        for (const item of items) {
+          if (item === "-") {
+            menu.append(document.createElement("hr"));
+          } else if (item === "save") {
+            const row = document.createElement("div");
+            row.className = "pick";
+            const icon = document.createElement("img");
+            icon.src = "../../extension/icons/16.png";
+            row.append(icon, "Save link to BookmarkMap");
+            menu.append(row);
+          } else {
+            const row = document.createElement("div");
+            row.textContent = item;
+            menu.append(row);
+          }
+        }
+        const box = link.getBoundingClientRect();
+        const winBox = win.getBoundingClientRect();
+        menu.style.left = `${box.left - winBox.left + 40}px`;
+        menu.style.top = `${box.bottom - winBox.top + 4}px`;
+        win.append(menu);
+      }
+    </script>
+  </body>
+</html>

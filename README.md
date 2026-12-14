@@ -24,6 +24,8 @@ Milestone **M9** (background rechecks) is done. While BookmarkMap is open, it qu
 
 Milestone **M10** (auto-updates) is done. BookmarkMap looks for new versions on GitHub once a day and installs them when you say so. Updates are signed, and the app refuses one that isn't.
 
+Milestone **M11** (extension for the stores) is prepared. `pnpm extension:build` packs the extension for the Chrome Web Store, Edge Add-ons and Firefox Add-ons; the store texts, images and answers to the stores' questions are in `store/`, and the privacy policy is [PRIVACY.md](PRIVACY.md). Submitting is done by hand (see "Publishing the extension" below).
+
 ## Tech
 
 - [Tauri 2](https://tauri.app): Rust backend in `src-tauri/`, web UI in `src/`
@@ -52,6 +54,20 @@ To publish a release:
 Signing updates needs two repository secrets (GitHub › Settings › Secrets and variables › Actions): `TAURI_SIGNING_PRIVATE_KEY` (the contents of the private key file made by `pnpm tauri signer generate`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the key file safe: without it, installed copies can't be updated. The installers are not code-signed for Windows yet, so SmartScreen warns before the first start.
 
 To try the browser extension while developing: run the app once (it registers itself with the browsers), then load the `extension` folder in `chrome://extensions` or `edge://extensions` with "Developer mode" and "Load unpacked". The extension's id is fixed by the `key` in its manifest, so the app accepts it.
+
+### Publishing the extension
+
+The extension only works if the app knows its id. Firefox uses the fixed id from the manifest. The Chrome Web Store and Edge Add-ons give it a new id on the first upload, so the app has to learn those ids before the store versions are published:
+
+1. `pnpm extension:build` writes one package per store to `dist-extension/`. Raise `version` in `extension/manifest.json` before each new upload; it doesn't have to match the app's version.
+2. **Chrome Web Store:** register at the [Chrome Web Store developer dashboard](https://chrome.google.com/webstore/devconsole) (one-time fee of US$5). Add a new item and upload `bookmarkmap-chrome-….zip`. Fill in the listing from `store/listing.md` and the images from `store/images/out`, and **save it as a draft without submitting it**. Note the item id shown in the dashboard.
+3. **Edge Add-ons:** register at [Partner Center](https://partner.microsoft.com/dashboard/microsoftedge) (free), create a new extension and upload `bookmarkmap-edge-….zip`. Fill in the listing the same way and note the extension id Partner Center shows for it.
+4. Add both ids to `CHROMIUM_EXTENSION_IDS` in `src-tauri/src/native_host.rs` and publish a new app version (steps above). Copies that have updated then accept the store versions.
+5. Submit the Chrome and Edge drafts for review. Reviews take from a few days to a few weeks.
+6. **Firefox Add-ons:** submit `bookmarkmap-firefox-….zip` at [addons.mozilla.org](https://addons.mozilla.org/developers/) at any time, since the app already knows its id.
+7. Once the store pages are live, point Settings › Browser extension to them instead of the "Load unpacked" steps.
+
+`node store/images/render.cjs` draws the store images again (needs Microsoft Edge or Chrome). The screenshots show the real popup with made-up data.
 
 Backend tests:
 
@@ -118,6 +134,8 @@ src-tauri/src/       backend (Rust)
     firefox.rs       Firefox and forks (places.sqlite)
     html.rs          exported bookmark files (Netscape HTML format)
 extension/          the browser extension (Chrome, Edge, Firefox; plain JavaScript)
+store/              packing the extension for the stores, store texts and images
+PRIVACY.md          privacy policy (app and extension), linked from the store pages
 .github/workflows/   CI: tests and installer builds; release.yml builds a draft release for a version tag
 PLAN.md              design and roadmap
 ```

@@ -132,6 +132,7 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - The extension talks to the app through the browsers' native messaging: the browser starts BookmarkMap's own program, which answers without opening a window and writes straight into the database. No network port is opened, only this extension may talk to it (fixed extension ids), and it works while the app is closed. An open app notices the save through a small signal file and shows the page within a second.
 - The app registers itself for the current Windows user at every start (a description file in its data folder and one registry entry per browser family), so it keeps working after an update. Settings can switch this off, which removes the entries.
 - Until the extension is in the add-on stores it is loaded by hand ("Load unpacked"; in Firefox only until it closes). The installer brings the extension's folder along, and Settings shows it.
+- Prepared (M11): `store/build.cjs` packs one zip per store. Chrome and Edge get no `key` (each store gives the extension an id of its own) and a service worker; Firefox gets background scripts. Each store's id has to be added to the app (`CHROMIUM_EXTENSION_IDS`) and shipped in an app update before that store's version is published; Firefox's id is fixed in the manifest. Firefox's manifest declares the data it hands over (website content and browsing activity, both only to the app on the same computer), as AMO requires for new add-ons. Store texts, answers and images are in `store/`, the privacy policy in `PRIVACY.md`. When the app is missing, the popup links to its download page.
 
 ## Other devices: the important limitation
 
@@ -153,7 +154,8 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 
 ### Phase 2: Live and smarter
 - [x] M7 Browser extension (Chrome, Edge, Firefox): save the open page with one click, see whether it is saved already
-- Publish the extension in the Chrome Web Store, Edge Add-ons and Firefox Add-ons
+- [x] M11 Extension ready for the stores (Chrome Web Store, Edge Add-ons, Firefox Add-ons): packages, store texts and images, privacy policy
+- Submit the extension to the stores (by hand), then link its store pages from Settings
 - [x] M8 Writing AI (optional, local): plain English names for topics and themes, one-sentence summaries of bookmarks
 - [x] M9 Background rechecks: due links are checked a few at a time while the app runs; links that stopped working are reported
 
