@@ -7,6 +7,7 @@
 
 pub mod classify;
 pub mod page;
+pub mod background;
 pub mod run;
 
 use std::collections::HashMap;

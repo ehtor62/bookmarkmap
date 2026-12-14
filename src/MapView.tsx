@@ -821,6 +821,12 @@ function BookmarkDetails({
             <>
               <span className={`health ${STATUS_TONE[h.status]}`}>{STATUS_LABEL[h.status]}</span>
               {h.reason && <span className="muted"> {h.reason}</span>}
+              {h.brokeAt !== null && (
+                <span className="muted" title={formatDate(h.brokeAt)}>
+                  {" "}
+                  · stopped working {formatAge(h.brokeAt, now)}
+                </span>
+              )}
               <span className="muted"> · checked {formatAge(h.checkedAt, now)}</span>
               <span className="map-details-links">
                 {h.status === "redirected" && h.finalUrl && (

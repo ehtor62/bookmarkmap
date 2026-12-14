@@ -118,6 +118,34 @@ export function SettingsDialog({
 
       <fieldset>
         <legend>Link check</legend>
+        <label className="setting">
+          <input
+            type="checkbox"
+            checked={settings.backgroundChecks}
+            onChange={(e) => onChange({ ...settings, backgroundChecks: e.currentTarget.checked })}
+          />
+          <span>
+            Recheck links in the background
+            <span className="muted small">
+              While BookmarkMap is open, it checks a few due links every 10 minutes and tells you when one that
+              used to work has stopped working.
+            </span>
+          </span>
+        </label>
+        <label className="setting">
+          <input
+            type="checkbox"
+            checked={settings.keepInTray}
+            onChange={(e) => onChange({ ...settings, keepInTray: e.currentTarget.checked })}
+          />
+          <span>
+            Keep running when the window is closed
+            <span className="muted small">
+              BookmarkMap stays in the notification area (next to the clock) and keeps rechecking. Click its icon
+              to open it again; quit from the icon's menu.
+            </span>
+          </span>
+        </label>
         <label className="setting setting-inline">
           <span>Check links again after</span>
           <select

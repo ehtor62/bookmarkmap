@@ -20,6 +20,8 @@ Milestone **M7** (browser extension) is done. The BookmarkMap extension for Chro
 
 Milestone **M8** (writing AI) is done. An optional second AI model (1.1 GB, downloaded only when you click) names your topics and themes in plain English ("Pasta recipes" instead of "pasta · rezept · sauce") and writes a one-sentence summary of a bookmark when you open it on the map. It runs on this computer like the first one. Settings can remove it again.
 
+Milestone **M9** (background rechecks) is done. While BookmarkMap is open, it quietly rechecks a few due links every 10 minutes and tells you when a link that used to work has stopped working. If you like, it keeps running in the notification area when you close the window.
+
 ## Tech
 
 - [Tauri 2](https://tauri.app): Rust backend in `src-tauri/`, web UI in `src/`
@@ -78,7 +80,9 @@ src-tauri/src/       backend (Rust)
   normalize.rs       URL keys used to merge duplicate bookmarks
   saved.rs           pages saved with the browser extension
   watch.rs           noticing changes to the browsers' bookmark files
+  tray.rs            the icon in the notification area (keep running when closed)
   linkcheck/         checking whether links still work
+    background.rs    rechecking due links a few at a time while the app runs
     classify.rs      what an answer means (pure rules, no network)
     mod.rs           the HTTP checker, shorter-link rescue, archive.org lookup
     page.rs          reading a page's language, title, description and text

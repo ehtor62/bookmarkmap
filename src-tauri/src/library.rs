@@ -27,6 +27,12 @@ const SETTING_ARCHIVE_LOOKUP: &str = "archive_lookup";
 const SETTING_WATCH_BROWSERS: &str = "watch_browsers";
 const SETTING_RECHECK_DAYS: &str = "recheck_days";
 const SETTING_BROWSER_EXTENSION: &str = "browser_extension";
+const SETTING_BACKGROUND_CHECKS: &str = "background_checks";
+const SETTING_KEEP_IN_TRAY: &str = "keep_in_tray";
+/// Links that broke before this time (unix ms) were already shown to the user.
+const SETTING_BROKEN_SEEN_AT: &str = "broken_seen_at";
+/// Link statuses that mean the link works.
+const WORKING: &str = "'ok', 'redirected'";
 /// Length of the page summary shown under each bookmark.
 const SUMMARY_CHARS: usize = 240;
 
@@ -104,6 +110,8 @@ pub struct Health {
     pub rescue_is_home: bool,
     pub archive_url: Option<String>,
     pub checked_at: i64,
+    /// When it stopped working, if it worked at an earlier check.
+    pub broke_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -116,6 +124,19 @@ pub struct Settings {
     pub recheck_days: i64,
     /// Let the BookmarkMap browser extension save pages.
     pub browser_extension: bool,
+    /// Recheck due links a few at a time while the app runs.
+    pub background_checks: bool,
+    /// Closing the window keeps the app running in the notification area.
+    pub keep_in_tray: bool,
+}
+
+/// A link that is due to be checked.
+#[derive(Debug, Clone)]
+pub struct DueLink {
+    pub id: i64,
+    pub url: String,
+    /// The last check found it working.
+    pub was_working: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -322,7 +343,7 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
         "SELECT b.id, b.url, COALESCE(b.title, ''), b.added_at, b.first_seen_at,
                 c.status, c.http_status, c.final_url, c.reason, c.rescued_url, c.archive_url, c.checked_at,
                 COALESCE(NULLIF(p.description, ''), NULLIF(substr(p.text, 1, 400), '')),
-                t.topic_id
+                t.topic_id, c.broke_at
          FROM bookmarks b
          LEFT JOIN link_checks c ON c.bookmark_id = b.id
          LEFT JOIN pages p ON p.bookmark_id = b.id
@@ -344,6 +365,7 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
                 rescued_url: r.get(9)?,
                 archive_url: r.get(10)?,
                 checked_at: r.get(11)?,
+                broke_at: r.get(14)?,
             }),
             None => None,
         };
@@ -375,18 +397,80 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
 /// working links whose page text hasn't been read yet (checked by an older
 /// version of the app), or every link when `all` is set.
 pub fn links_to_check(conn: &Connection, all: bool, now: i64) -> Result<Vec<(i64, String)>> {
-    let mut stmt = conn.prepare(
-        "SELECT b.id, b.url FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_id = b.id
-         WHERE b.removed_at IS NULL
-           AND (b.url LIKE 'http://%' OR b.url LIKE 'https://%')
-           AND (?1 OR c.checked_at IS NULL OR c.checked_at < ?2
-                OR (c.status IN ('ok', 'redirected')
-                    AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.bookmark_id = b.id)))
-         ORDER BY b.id",
-    )?;
-    let recheck_after = settings(conn)?.recheck_days * DAY_MS;
-    let rows = stmt.query_map(params![all, now - recheck_after], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut stmt = conn.prepare(&format!("SELECT b.id, b.url {DUE_FROM} ORDER BY b.id"))?;
+    let rows = stmt.query_map(params![all, due_before(conn, now)?], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Bookmarks, their latest check, and whether they are due (?1: check all,
+/// ?2: links checked before this time are due).
+const DUE_FROM: &str = "FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_id = b.id
+     WHERE b.removed_at IS NULL
+       AND (b.url LIKE 'http://%' OR b.url LIKE 'https://%')
+       AND (?1 OR c.checked_at IS NULL OR c.checked_at < ?2
+            OR (c.status IN ('ok', 'redirected')
+                AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.bookmark_id = b.id)))";
+
+fn due_before(conn: &Connection, now: i64) -> Result<i64> {
+    Ok(now - settings(conn)?.recheck_days * DAY_MS)
+}
+
+/// Up to `limit` due links for a background round: new links first (so the
+/// AI can read them soon), then those checked longest ago.
+pub fn links_due(conn: &Connection, now: i64, limit: usize) -> Result<Vec<DueLink>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT b.id, b.url, COALESCE(c.status IN ({WORKING}), 0) {DUE_FROM}
+         ORDER BY c.checked_at IS NOT NULL, c.checked_at, b.id LIMIT ?3"
+    ))?;
+    let rows = stmt.query_map(params![false, due_before(conn, now)?, limit as i64], |r| {
+        Ok(DueLink {
+            id: r.get(0)?,
+            url: r.get(1)?,
+            was_working: r.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The web link of a bookmark that is still there.
+pub fn web_link(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT url FROM bookmarks WHERE id = ?1 AND removed_at IS NULL
+                 AND (url LIKE 'http://%' OR url LIKE 'https://%')",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// How many links are due to be checked.
+pub fn due_count(conn: &Connection, now: i64) -> Result<usize> {
+    let n: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) {DUE_FROM}"),
+        params![false, due_before(conn, now)?],
+        |r| r.get(0),
+    )?;
+    Ok(n as usize)
+}
+
+/// Links that worked before and are still broken, broken since the user last
+/// looked (see [`mark_broken_seen`]).
+pub fn newly_broken(conn: &Connection) -> Result<usize> {
+    let seen: i64 = setting(conn, SETTING_BROKEN_SEEN_AT)?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM link_checks c JOIN bookmarks b ON b.id = c.bookmark_id
+         WHERE b.removed_at IS NULL AND c.broke_at > ?1",
+        [seen],
+        |r| r.get(0),
+    )?;
+    Ok(n as usize)
+}
+
+pub fn mark_broken_seen(conn: &Connection, now: i64) -> Result<()> {
+    set_setting(conn, SETTING_BROKEN_SEEN_AT, &now.to_string())
 }
 
 pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, now: i64) -> Result<()> {
@@ -401,6 +485,12 @@ pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, no
              -- keep an archive copy found earlier if this check didn't look one up
              archive_url = CASE WHEN excluded.status IN ('ok', 'redirected') THEN NULL
                                 ELSE COALESCE(excluded.archive_url, link_checks.archive_url) END,
+             -- when a working link broke; an unclear result changes nothing
+             broke_at = CASE
+                 WHEN excluded.status IN ('ok', 'redirected') THEN NULL
+                 WHEN excluded.status IN ('dead', 'soft_dead', 'parked')
+                      AND link_checks.status IN ('ok', 'redirected') THEN excluded.checked_at
+                 ELSE link_checks.broke_at END,
              checked_at = excluded.checked_at",
         params![
             bookmark_id,
@@ -453,7 +543,17 @@ pub fn settings(conn: &Connection) -> Result<Settings> {
             .filter(|d| *d >= 1)
             .unwrap_or(RECHECK_DAYS),
         browser_extension: setting(conn, SETTING_BROWSER_EXTENSION)?.as_deref() != Some("0"),
+        background_checks: setting(conn, SETTING_BACKGROUND_CHECKS)?.as_deref() != Some("0"),
+        keep_in_tray: setting(conn, SETTING_KEEP_IN_TRAY)?.as_deref() == Some("1"),
     })
+}
+
+pub fn set_background_checks(conn: &Connection, enabled: bool) -> Result<()> {
+    set_setting(conn, SETTING_BACKGROUND_CHECKS, if enabled { "1" } else { "0" })
+}
+
+pub fn set_keep_in_tray(conn: &Connection, enabled: bool) -> Result<()> {
+    set_setting(conn, SETTING_KEEP_IN_TRAY, if enabled { "1" } else { "0" })
 }
 
 pub fn set_archive_lookup(conn: &Connection, enabled: bool) -> Result<()> {
@@ -726,11 +826,69 @@ mod tests {
         let (_d, conn) = setup();
         let s = settings(&conn).unwrap();
         assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30 && s.browser_extension);
+        assert!(s.background_checks && !s.keep_in_tray);
+        set_background_checks(&conn, false).unwrap();
+        set_keep_in_tray(&conn, true).unwrap();
+        let s = settings(&conn).unwrap();
+        assert!(!s.background_checks && s.keep_in_tray);
         set_watch_browsers(&conn, false).unwrap();
         set_recheck_days(&conn, 0).unwrap();
         let s = settings(&conn).unwrap();
         assert!(!s.watch_browsers);
         assert_eq!(s.recheck_days, 1, "at least one day");
+    }
+
+    #[test]
+    fn notices_when_a_working_link_breaks() {
+        let (_d, mut conn) = setup();
+        store(
+            &mut conn,
+            1,
+            &[
+                bm("https://a.example/", "A", "", None),
+                bm("https://b.example/", "B", "", None),
+                bm("https://c.example/", "C", "", None),
+            ],
+            10,
+        );
+        let ids: Vec<i64> = links_to_check(&conn, false, 100).unwrap().into_iter().map(|(id, _)| id).collect();
+        let broke_at = |conn: &Connection, id: i64| {
+            let b = list_bookmarks(conn).unwrap().into_iter().find(|b| b.id == id).unwrap();
+            b.health.unwrap().broke_at
+        };
+
+        // Never checked comes first, then the longest ago.
+        store_check(&conn, ids[0], &result(LinkStatus::Ok, None), 200).unwrap();
+        store_check(&conn, ids[1], &result(LinkStatus::Dead, None), 100).unwrap();
+        let later = 200 + RECHECK_AFTER_MS + 1;
+        let due = links_due(&conn, later, 10).unwrap();
+        assert_eq!(due.iter().map(|l| l.id).collect::<Vec<_>>(), [ids[2], ids[1], ids[0]]);
+        assert_eq!(due.iter().map(|l| l.was_working).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(links_due(&conn, later, 2).unwrap().len(), 2);
+        assert_eq!(due_count(&conn, later).unwrap(), 3);
+        assert_eq!(due_count(&conn, 300).unwrap(), 2, "the new one, and the working one whose text was never read");
+
+        // Broken from the start: not "stopped working".
+        assert_eq!(broke_at(&conn, ids[1]), None);
+        assert_eq!(newly_broken(&conn).unwrap(), 0);
+
+        // Worked, now dead: remembered when.
+        store_check(&conn, ids[0], &result(LinkStatus::Dead, None), 500).unwrap();
+        assert_eq!(broke_at(&conn, ids[0]), Some(500));
+        assert_eq!(newly_broken(&conn).unwrap(), 1);
+        // Still dead, or unclear: the date stays.
+        store_check(&conn, ids[0], &result(LinkStatus::Unknown, None), 600).unwrap();
+        store_check(&conn, ids[0], &result(LinkStatus::Parked, None), 700).unwrap();
+        assert_eq!(broke_at(&conn, ids[0]), Some(500));
+
+        // Seen by the user: not counted again.
+        mark_broken_seen(&conn, 800).unwrap();
+        assert_eq!(newly_broken(&conn).unwrap(), 0);
+
+        // Works again: forgotten.
+        store_check(&conn, ids[0], &result(LinkStatus::Redirected, None), 900).unwrap();
+        assert_eq!(broke_at(&conn, ids[0]), None);
+        assert_eq!(web_link(&conn, ids[0]).unwrap().as_deref(), Some("https://a.example/"));
     }
 
     #[test]

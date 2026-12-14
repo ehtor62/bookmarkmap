@@ -109,6 +109,14 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - Names are kept by what they were made from (model, prompt, keywords and the titles nearest the topic's middle), so a regrouping that finds the same topic again reuses its name. The keyword name stays as a fallback and is still shown under the topic.
 - The model takes about 1.5 GB of memory while writing and is let go after three idle minutes.
 
+## Background rechecks
+
+- Done (M9): while BookmarkMap runs, it checks 40 due links every 10 minutes, 4 at a time, so the library stays current without a long check (about 240 links an hour; a library of 5,000 links rechecked every 30 days needs about 170 a day). New links come first, so the AI can read them soon, then those checked longest ago. The first round waits two minutes after the app starts.
+- A link that worked and fails now is checked again in the next round, and only a second failure is saved, so a site that is down for a few minutes isn't reported. When a working link breaks, the time is saved (`link_checks.broke_at`, schema v12) and cleared when it works again; a manual check saves it at once.
+- The app says how many links stopped working since the user last looked ("Show them" filters the list to "Stopped working"); the details panel says when. A manual check stops the current round, and rounds wait while it runs.
+- Optional (off by default): closing the window keeps BookmarkMap running in the notification area, where the icon's tooltip shows how many links stopped working. Starting the app again shows the running one (single instance).
+- Rounds only run while the app runs. Starting with Windows could come later.
+
 ## Browser extension
 
 - Done (M7): a browser extension for Chrome, Edge, Brave, Vivaldi and Firefox (in `extension/`). Its button shows whether the open page is in BookmarkMap already: where it is bookmarked, since when, its topic and the last link check. "Save to BookmarkMap" saves the page with the text the tab shows, so pages behind a sign-in are understood by what they say. The right-click menu saves a page or a link, and Alt+Shift+B saves without opening anything.
@@ -139,7 +147,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M7 Browser extension (Chrome, Edge, Firefox): save the open page with one click, see whether it is saved already
 - Publish the extension in the Chrome Web Store, Edge Add-ons and Firefox Add-ons
 - [x] M8 Writing AI (optional, local): plain English names for topics and themes, one-sentence summaries of bookmarks
-- Scheduled link rechecks in the background
+- [x] M9 Background rechecks: due links are checked a few at a time while the app runs; links that stopped working are reported
 
 ### Phase 3: Everywhere
 - macOS (with Safari) and Linux builds

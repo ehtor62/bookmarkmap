@@ -7,6 +7,7 @@ mod normalize;
 mod saved;
 mod sources;
 mod topics;
+mod tray;
 mod understand;
 mod watch;
 mod writer;
@@ -144,6 +145,32 @@ fn set_browser_extension(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool
     with_db(&db, |conn| library::set_browser_extension(conn, enabled))
 }
 
+#[tauri::command(async)]
+fn set_background_checks(db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    with_db(&db, |conn| library::set_background_checks(conn, enabled))
+}
+
+/// Closing the window keeps BookmarkMap running in the notification area.
+#[tauri::command]
+fn set_keep_in_tray(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    tray::set_keep_running(&app, enabled).map_err(|e| format!("Could not show the icon: {e}"))?;
+    with_db(&db, |conn| library::set_keep_in_tray(conn, enabled))
+}
+
+/// Rechecking in the background: how many links are due, how many broke.
+#[tauri::command(async)]
+fn background_check_status(app: tauri::AppHandle) -> Result<linkcheck::background::Status, String> {
+    linkcheck::background::status(&app)
+}
+
+/// The user has seen the links that stopped working.
+#[tauri::command(async)]
+fn mark_broken_seen(app: tauri::AppHandle, db: State<'_, Db>) -> Result<(), String> {
+    with_db(&db, |conn| library::mark_broken_seen(conn, now_ms()))?;
+    tray::show_broken(&app, 0);
+    Ok(())
+}
+
 /// Writes a cleaned bookmark file to `path` (the UI asks where).
 #[tauri::command(async)]
 fn export_bookmarks(db: State<'_, Db>, path: PathBuf, options: export::ExportOptions) -> Result<export::ExportReport, String> {
@@ -173,6 +200,8 @@ fn start_link_check(
     if checks.running.swap(true, Ordering::SeqCst) {
         return Err("A link check is already running.".into());
     }
+    // This check takes over from the quiet one in the background.
+    app.state::<linkcheck::background::BackgroundState>().stop();
     checks.cancel.store(false, Ordering::SeqCst);
     let prepared = with_db(&db, |conn| -> Result<_, library::LibraryError> {
         Ok((
@@ -297,6 +326,9 @@ fn regroup_topics(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Starting BookmarkMap again shows the window that is already open
+        // (perhaps hidden in the notification area).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_window(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -317,12 +349,21 @@ pub fn run() {
             app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
             app.manage(writer::WriterState::new(writer::model::dir(&data_dir)));
             app.manage(TopicsState::default());
+            app.manage(linkcheck::background::BackgroundState::default());
+            app.manage(tray::TrayState::default());
             app.manage(watch::WatchState::default());
             if let Err(e) = watch::restart(app.handle()) {
                 eprintln!("Could not watch the browsers' bookmark files: {e}");
             }
             // Name topics left unnamed (e.g. the app closed while naming).
             let _ = writer::start(app.handle(), false);
+            if let Ok(settings) = with_db(&app.state::<Db>(), |conn| library::settings(conn)) {
+                if let Err(e) = tray::set_keep_running(app.handle(), settings.keep_in_tray) {
+                    eprintln!("Could not show the icon in the notification area: {e}");
+                }
+            }
+            // Recheck due links a few at a time while the app runs.
+            linkcheck::background::spawn(app.handle().clone());
             // Free the AI model's memory when it has been idle for a while.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -334,6 +375,7 @@ pub fn run() {
             });
             Ok(())
         })
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             app_status,
             list_sources,
@@ -347,6 +389,10 @@ pub fn run() {
             set_watch_browsers,
             set_recheck_days,
             set_browser_extension,
+            set_background_checks,
+            set_keep_in_tray,
+            background_check_status,
+            mark_broken_seen,
             extension_folder,
             export_bookmarks,
             start_link_check,

@@ -13,6 +13,8 @@ import {
   onTopicsUpdated,
   onUnderstandFinished,
   onWriterFinished,
+  onBackgroundCheck,
+  BackgroundStatus,
   onWriterProgress,
   WriterProgress,
   WriterStatus,
@@ -41,6 +43,10 @@ type SortKey = "newest" | "oldest" | "title" | "site";
 interface Notice {
   kind: "info" | "error";
   text: string;
+  /** A button next to the text. */
+  action?: { label: string; run: () => void };
+  /** Runs when the notice is closed with ✕. */
+  onDismiss?: () => void;
 }
 
 function sourceName(s: SourceInfo, all: SourceInfo[]): string {
@@ -173,7 +179,11 @@ function App() {
     watchBrowsers: true,
     recheckDays: 30,
     browserExtension: true,
+    backgroundChecks: true,
+    keepInTray: false,
   });
+  // Rechecking links quietly in the background.
+  const [background, setBackground] = useState<BackgroundStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -212,6 +222,38 @@ function App() {
     setSources(s);
     setBookmarks(b);
   }, []);
+
+  const refreshBackground = useCallback(async () => {
+    const status = await api.backgroundCheckStatus();
+    setBackground(status);
+    return status;
+  }, []);
+
+  /** Offers to show the links that stopped working since the user last looked. */
+  const showBroken = useCallback(
+    (count: number) => {
+      const seen = () => {
+        api.markBrokenSeen().then(refreshBackground).catch(() => {});
+      };
+      setNotice({
+        kind: "info",
+        text:
+          count === 1
+            ? "A link that used to work has stopped working."
+            : `${formatNumber(count)} links that used to work have stopped working.`,
+        action: {
+          label: count === 1 ? "Show it" : "Show them",
+          run: () => {
+            setHealthFilter("broke");
+            setView("list");
+            seen();
+          },
+        },
+        onDismiss: seen,
+      });
+    },
+    [refreshBackground],
+  );
 
   const refreshWriter = useCallback(async () => {
     const status = await api.writerStatus();
@@ -447,6 +489,8 @@ function App() {
       setProgress(null);
       setNotice(checkSummary(f));
       reload().catch(() => {});
+      // The summary already says what broke.
+      api.markBrokenSeen().then(refreshBackground).catch(() => {});
       // The check read what the pages say: the AI can now understand them better.
       understandIfReady().catch(() => {});
     });
@@ -454,7 +498,26 @@ function App() {
       progressSub.then((un) => un());
       finishedSub.then((un) => un());
     };
-  }, [reload, understandIfReady]);
+  }, [reload, understandIfReady, refreshBackground]);
+
+  // Rechecks in the background: say when links stopped working.
+  useEffect(() => {
+    refreshBackground()
+      .then((status) => {
+        if (status.newlyBroken > 0) showBroken(status.newlyBroken);
+      })
+      .catch(() => {});
+    const sub = onBackgroundCheck((round) => {
+      refreshBackground().catch(() => {});
+      reload().catch(() => {});
+      // New links were read for the first time: the AI can understand them.
+      understandIfReady().catch(() => {});
+      if (round.newlyBroken > 0) showBroken(round.newlyBroken);
+    });
+    return () => {
+      sub.then((un) => un());
+    };
+  }, [refreshBackground, showBroken, reload, understandIfReady]);
 
   async function run(label: string, task: () => Promise<Notice | void>) {
     setBusy(label);
@@ -531,6 +594,11 @@ function App() {
       if (next.watchBrowsers !== before.watchBrowsers) await api.setWatchBrowsers(next.watchBrowsers);
       if (next.recheckDays !== before.recheckDays) await api.setRecheckDays(next.recheckDays);
       if (next.browserExtension !== before.browserExtension) await api.setBrowserExtension(next.browserExtension);
+      if (next.backgroundChecks !== before.backgroundChecks) {
+        await api.setBackgroundChecks(next.backgroundChecks);
+        refreshBackground().catch(() => {});
+      }
+      if (next.keepInTray !== before.keepInTray) await api.setKeepInTray(next.keepInTray);
     } catch (e) {
       setSettings(before);
       setNotice({ kind: "error", text: String(e) });
@@ -762,6 +830,15 @@ function App() {
             “Check links” only checks links that are new or weren't checked in the last {settings.recheckDays} days
             (see Settings).
           </p>
+          {background?.enabled && bookmarks.length > 0 && (
+            <p className="muted small hint">
+              {background.due > 0
+                ? `Rechecking in the background, a few at a time: ${formatNumber(background.due)} ${
+                    background.due === 1 ? "link is" : "links are"
+                  } due.`
+                : `Rechecking in the background: every link was checked in the last ${settings.recheckDays} days.`}
+            </p>
+          )}
 
           <h2 className="section">Understanding</h2>
           {ai && !ai.modelInstalled && !aiRunning && (
@@ -868,7 +945,25 @@ function App() {
           {notice && (
             <div className={`notice ${notice.kind}`} role="status">
               <span>{notice.text}</span>
-              <button className="link" onClick={() => setNotice(null)} aria-label="Dismiss">
+              {notice.action && (
+                <button
+                  className="link notice-action"
+                  onClick={() => {
+                    notice.action!.run();
+                    setNotice(null);
+                  }}
+                >
+                  {notice.action.label}
+                </button>
+              )}
+              <button
+                className="link"
+                onClick={() => {
+                  notice.onDismiss?.();
+                  setNotice(null);
+                }}
+                aria-label="Dismiss"
+              >
                 ✕
               </button>
             </div>
@@ -1135,7 +1230,11 @@ function Row({ bookmark: b, sources, sourceById, topicIndex, onTopic, now }: Row
         {h ? (
           <span
             className={`health ${STATUS_TONE[h.status]}`}
-            title={`${h.reason ?? STATUS_LABEL[h.status]}\nChecked ${formatDate(h.checkedAt)}`}
+            title={
+              `${h.reason ?? STATUS_LABEL[h.status]}` +
+              (h.brokeAt !== null ? `\nStopped working ${formatDate(h.brokeAt)}` : "") +
+              `\nChecked ${formatDate(h.checkedAt)}`
+            }
           >
             {STATUS_LABEL[h.status]}
           </span>

@@ -46,6 +46,8 @@ export interface Health {
   rescueIsHome: boolean;
   archiveUrl: string | null;
   checkedAt: number;
+  /** When it stopped working, if it worked at an earlier check. */
+  brokeAt: number | null;
 }
 
 export interface BookmarkItem {
@@ -71,6 +73,30 @@ export interface Settings {
   recheckDays: number;
   /** Let the BookmarkMap browser extension save pages. */
   browserExtension: boolean;
+  /** Recheck due links a few at a time while the app runs. */
+  backgroundChecks: boolean;
+  /** Closing the window keeps the app running in the notification area. */
+  keepInTray: boolean;
+}
+
+/** Rechecking links quietly in the background. */
+export interface BackgroundStatus {
+  enabled: boolean;
+  running: boolean;
+  /** Links due to be checked. */
+  due: number;
+  /** Links that stopped working since the user last looked. */
+  newlyBroken: number;
+  lastRoundAt: number | null;
+}
+
+export interface BackgroundRound {
+  checked: number;
+  newlyBroken: number;
+}
+
+export function onBackgroundCheck(handler: (r: BackgroundRound) => void): Promise<UnlistenFn> {
+  return listen<BackgroundRound>("background-check-finished", (e) => handler(e.payload));
 }
 
 export interface AppStatus {
@@ -284,6 +310,11 @@ export const api = {
   setWatchBrowsers: (enabled: boolean) => invoke<void>("set_watch_browsers", { enabled }),
   setRecheckDays: (days: number) => invoke<void>("set_recheck_days", { days }),
   setBrowserExtension: (enabled: boolean) => invoke<void>("set_browser_extension", { enabled }),
+  setBackgroundChecks: (enabled: boolean) => invoke<void>("set_background_checks", { enabled }),
+  setKeepInTray: (enabled: boolean) => invoke<void>("set_keep_in_tray", { enabled }),
+  backgroundCheckStatus: () => invoke<BackgroundStatus>("background_check_status"),
+  /** The user has seen the links that stopped working. */
+  markBrokenSeen: () => invoke<void>("mark_broken_seen"),
   extensionFolder: () => invoke<string>("extension_folder"),
   /** Writes a cleaned bookmark file to `path`, which the user picked. */
   exportBookmarks: (path: string, options: ExportOptions) => invoke<ExportReport>("export_bookmarks", { path, options }),

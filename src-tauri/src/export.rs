@@ -173,6 +173,7 @@ mod tests {
                 rescue_is_home: false,
                 archive_url: None,
                 checked_at: 0,
+                broke_at: None,
             }),
             summary: None,
             topic_id: Some(if id < 3 { 10 } else { 11 }),

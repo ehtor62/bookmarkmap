@@ -171,6 +171,12 @@ const MIGRATIONS: &[&str] = &[
         made_at     INTEGER NOT NULL   -- unix ms
     );
     "#,
+    // v12: when a link that used to work stopped working (unix ms); cleared
+    // when it works again. Background rechecks use it to say which links
+    // broke since the user last looked.
+    r#"
+    ALTER TABLE link_checks ADD COLUMN broke_at INTEGER;
+    "#,
 ];
 
 /// The schema version this build of the app expects.

@@ -1,11 +1,12 @@
 import { Health, LinkStatus } from "./api";
 
 /** How the list can be filtered by link health. */
-export type HealthFilter = "all" | "problems" | "moved" | "unknown" | "ok" | "unchecked";
+export type HealthFilter = "all" | "problems" | "broke" | "moved" | "unknown" | "ok" | "unchecked";
 
 export const HEALTH_FILTERS: { value: HealthFilter; label: string }[] = [
   { value: "all", label: "All links" },
   { value: "problems", label: "Dead or gone" },
+  { value: "broke", label: "Stopped working" },
   { value: "moved", label: "Moved" },
   { value: "unknown", label: "Couldn't check" },
   { value: "ok", label: "Working" },
@@ -19,6 +20,9 @@ export function matchesHealth(health: Health | null, filter: HealthFilter): bool
       return true;
     case "problems":
       return s === "dead" || s === "soft_dead" || s === "parked";
+    case "broke":
+      // Worked at an earlier check, broken now.
+      return health?.brokeAt != null;
     case "moved":
       return s === "redirected";
     case "unknown":

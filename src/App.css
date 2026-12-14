@@ -1149,3 +1149,12 @@ button.danger {
   border-radius: 6px;
   cursor: pointer;
 }
+
+.notice > span:first-child {
+  flex: 1;
+}
+
+.notice-action {
+  white-space: nowrap;
+  font-weight: 600;
+}
