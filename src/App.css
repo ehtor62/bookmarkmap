@@ -1096,32 +1096,6 @@ button:disabled {
   padding: 6px 9px;
 }
 
-.settings-steps {
-  margin: 8px 0 0 26px;
-}
-
-.settings-steps p {
-  margin: 0 0 6px;
-}
-
-.settings-steps ol {
-  margin: 0 0 6px;
-  padding-left: 18px;
-}
-
-.settings-steps code,
-.dialog kbd {
-  font-size: 12px;
-}
-
-.dialog kbd {
-  font-family: inherit;
-  font-weight: 600;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-
 .error-text {
   color: var(--danger);
   margin: 6px 0 0;

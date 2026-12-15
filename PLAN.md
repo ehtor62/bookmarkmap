@@ -91,7 +91,7 @@ Rough time for 6,000 bookmarks: the quick map in seconds, link checks in about 1
 
 ## New bookmarks
 
-A file watcher notices changes to the browsers' bookmark files while the app runs and places new bookmarks into topics automatically. A browser extension for instant capture comes in phase 2.
+A file watcher notices changes to the browsers' bookmark files while the app runs and places new bookmarks into topics automatically.
 
 - Done (M6): each switched-on browser profile's folder is watched (browsers replace their bookmark file rather than writing into it). When its bookmark file changes, only that profile is read again, once the file has been quiet for 8 seconds, or at the latest after a minute (Firefox writes its database often while you browse). Firefox is read from a copy, so reading never triggers the watcher. New bookmarks are understood and placed into topics as usual, with a short notice. Settings can switch watching off.
 
@@ -125,14 +125,12 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - Optional (off by default): closing the window keeps BookmarkMap running in the notification area, where the icon's tooltip shows how many links stopped working. Starting the app again shows the running one (single instance).
 - Rounds only run while the app runs. Starting with Windows could come later.
 
-## Browser extension
+## Browser extension (removed)
 
-- Done (M7): a browser extension for Chrome, Edge, Brave, Vivaldi and Firefox (in `extension/`). Its button shows whether the open page is in BookmarkMap already: where it is bookmarked, since when, its topic and the last link check. "Save to BookmarkMap" saves the page with the text the tab shows, so pages behind a sign-in are understood by what they say. The right-click menu saves a page or a link, and Alt+Shift+B saves without opening anything.
-- Saved pages form a source of their own, "Saved with the extension", inside BookmarkMap. The browsers' bookmarks are not changed; Export brings saved pages into any browser. Text read from the tab is kept when a later link check only sees a sign-in page.
-- The extension talks to the app through the browsers' native messaging: the browser starts BookmarkMap's own program, which answers without opening a window and writes straight into the database. No network port is opened, only this extension may talk to it (fixed extension ids), and it works while the app is closed. An open app notices the save through a small signal file and shows the page within a second.
-- The app registers itself for the current Windows user at every start (a description file in its data folder and one registry entry per browser family), so it keeps working after an update. Settings can switch this off, which removes the entries.
-- Until the extension is in the add-on stores it is loaded by hand ("Load unpacked"; in Firefox only until it closes). The installer brings the extension's folder along, and Settings shows it.
-- Prepared (M11): `store/build.cjs` packs one zip per store. Chrome and Edge get no `key` (each store gives the extension an id of its own) and a service worker; Firefox gets background scripts. Each store's id has to be added to the app (`CHROMIUM_EXTENSION_IDS`) and shipped in an app update before that store's version is published; Firefox's id is fixed in the manifest. Firefox's manifest declares the data it hands over (website content and browsing activity, both only to the app on the same computer), as AMO requires for new add-ons. Store texts, answers and images are in `store/`, the privacy policy in `PRIVACY.md`. When the app is missing, the popup links to its download page.
+M7 added a browser extension that saved the open page and showed whether it was bookmarked already; M11 prepared it for the add-on stores. It was taken out again before it was published. New bookmarks still arrive without it, because BookmarkMap reads every browser's bookmarks by itself. The last version with it is commit `ef278f6`.
+
+- Pages saved with it stay in the library as the source "Saved pages", which can be switched off like a browser. The text read from the tab is still kept when a link check only sees a sign-in page (`pages.from_tab`).
+- At every start the app removes the registry entries and files that version 0.1.0 made for the extension (`old_extension.rs`).
 
 ## Other devices: the important limitation
 
@@ -153,9 +151,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M6 Polish: file watcher, settings, export of a cleaned bookmark file, installer
 
 ### Phase 2: Live and smarter
-- [x] M7 Browser extension (Chrome, Edge, Firefox): save the open page with one click, see whether it is saved already
-- [x] M11 Extension ready for the stores (Chrome Web Store, Edge Add-ons, Firefox Add-ons): packages, store texts and images, privacy policy
-- Submit the extension to the stores (by hand), then link its store pages from Settings
+- M7 and M11 Browser extension: built, then removed again (see "Browser extension")
 - [x] M8 Writing AI (optional, local): plain English names for topics and themes, one-sentence summaries of bookmarks
 - [x] M9 Background rechecks: due links are checked a few at a time while the app runs; links that stopped working are reported
 

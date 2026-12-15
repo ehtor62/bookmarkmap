@@ -26,7 +26,6 @@ const RECHECK_AFTER_MS: i64 = RECHECK_DAYS * DAY_MS;
 const SETTING_ARCHIVE_LOOKUP: &str = "archive_lookup";
 const SETTING_WATCH_BROWSERS: &str = "watch_browsers";
 const SETTING_RECHECK_DAYS: &str = "recheck_days";
-const SETTING_BROWSER_EXTENSION: &str = "browser_extension";
 const SETTING_BACKGROUND_CHECKS: &str = "background_checks";
 const SETTING_KEEP_IN_TRAY: &str = "keep_in_tray";
 const SETTING_CHECK_UPDATES: &str = "check_updates";
@@ -123,8 +122,6 @@ pub struct Settings {
     pub watch_browsers: bool,
     /// Links are checked again after this many days.
     pub recheck_days: i64,
-    /// Let the BookmarkMap browser extension save pages.
-    pub browser_extension: bool,
     /// Recheck due links a few at a time while the app runs.
     pub background_checks: bool,
     /// Closing the window keeps the app running in the notification area.
@@ -545,7 +542,6 @@ pub fn settings(conn: &Connection) -> Result<Settings> {
             .and_then(|v| v.parse().ok())
             .filter(|d| *d >= 1)
             .unwrap_or(RECHECK_DAYS),
-        browser_extension: setting(conn, SETTING_BROWSER_EXTENSION)?.as_deref() != Some("0"),
         background_checks: setting(conn, SETTING_BACKGROUND_CHECKS)?.as_deref() != Some("0"),
         keep_in_tray: setting(conn, SETTING_KEEP_IN_TRAY)?.as_deref() == Some("1"),
         check_updates: setting(conn, SETTING_CHECK_UPDATES)?.as_deref() != Some("0"),
@@ -574,10 +570,6 @@ pub fn set_watch_browsers(conn: &Connection, enabled: bool) -> Result<()> {
 
 pub fn set_recheck_days(conn: &Connection, days: i64) -> Result<()> {
     set_setting(conn, SETTING_RECHECK_DAYS, &days.clamp(1, 3650).to_string())
-}
-
-pub fn set_browser_extension(conn: &Connection, enabled: bool) -> Result<()> {
-    set_setting(conn, SETTING_BROWSER_EXTENSION, if enabled { "1" } else { "0" })
 }
 
 /// The bookmark file of each switched-on browser profile (not imported files,
@@ -646,7 +638,7 @@ fn store_entries(
 
 /// Recomputes which bookmarks are current and their date and title, based on
 /// the enabled sources.
-pub(crate) fn refresh_bookmarks(tx: &Transaction, now: i64) -> rusqlite::Result<()> {
+fn refresh_bookmarks(tx: &Transaction, now: i64) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE bookmarks SET removed_at = CASE
              WHEN EXISTS (SELECT 1 FROM bookmark_locations l JOIN sources s ON s.id = l.source_id
@@ -829,11 +821,38 @@ mod tests {
         assert_eq!(item.summary.as_deref(), Some("Fresh pasta recipes"));
     }
 
+    /// Version 0.1.0 had a browser extension that saved pages. They stay.
+    #[test]
+    fn keeps_pages_saved_with_the_former_extension() {
+        let (_d, mut conn) = setup();
+        conn.execute_batch(
+            "INSERT INTO sources (id, browser, profile, path) VALUES (9, 'saved', 'BookmarkMap', 'bookmarkmap:saved');
+             INSERT INTO bookmarks (id, url, url_normalized, title, added_at, first_seen_at)
+                 VALUES (1, 'https://food.example/', 'food.example', 'Pasta', 5, 5);
+             INSERT INTO bookmark_locations (bookmark_id, source_id, folder_path, title, added_at)
+                 VALUES (1, 9, '', 'Pasta', 5);
+             INSERT INTO pages (bookmark_id, text, read_at, from_tab) VALUES (1, 'Boil water.', 5, 1);",
+        )
+        .unwrap();
+
+        // They are in no file, so a scan must not take them for gone.
+        scan(&mut conn, 200).unwrap();
+        assert!(list_bookmarks(&conn).unwrap().iter().any(|b| b.id == 1));
+        assert!(watched_files(&conn).unwrap().iter().all(|(id, _)| *id != 9));
+
+        // A link check may only see a sign-in page: the saved text is kept.
+        let mut check = result(LinkStatus::Ok, None);
+        check.page = Some(PageInfo { text: "Please sign in.".into(), ..PageInfo::default() });
+        store_check(&conn, 1, &check, 300).unwrap();
+        let text: String = conn.query_row("SELECT text FROM pages WHERE bookmark_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(text, "Boil water.");
+    }
+
     #[test]
     fn settings_have_defaults_and_can_be_changed() {
         let (_d, conn) = setup();
         let s = settings(&conn).unwrap();
-        assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30 && s.browser_extension);
+        assert!(!s.archive_lookup && s.watch_browsers && s.recheck_days == 30);
         assert!(s.background_checks && !s.keep_in_tray && s.check_updates);
         set_background_checks(&conn, false).unwrap();
         set_keep_in_tray(&conn, true).unwrap();

@@ -208,8 +208,7 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
-    // The browser extension's helper writes from another process: wait for
-    // the other side to finish instead of failing.
+    // If another program has the database open, wait for it instead of failing.
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     Ok(())
 }

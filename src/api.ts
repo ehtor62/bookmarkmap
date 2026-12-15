@@ -71,8 +71,6 @@ export interface Settings {
   watchBrowsers: boolean;
   /** Links are checked again after this many days. */
   recheckDays: number;
-  /** Let the BookmarkMap browser extension save pages. */
-  browserExtension: boolean;
   /** Recheck due links a few at a time while the app runs. */
   backgroundChecks: boolean;
   /** Closing the window keeps the app running in the notification area. */
@@ -132,8 +130,6 @@ export interface AppStatus {
 /** The browsers' bookmark files changed and were read again. */
 export interface BookmarksChanged {
   newBookmarks: number;
-  /** Saved or removed with the browser extension. */
-  fromExtension: boolean;
 }
 
 export function onBookmarksChanged(handler: (c: BookmarksChanged) => void): Promise<UnlistenFn> {
@@ -332,7 +328,6 @@ export const api = {
   setArchiveLookup: (enabled: boolean) => invoke<void>("set_archive_lookup", { enabled }),
   setWatchBrowsers: (enabled: boolean) => invoke<void>("set_watch_browsers", { enabled }),
   setRecheckDays: (days: number) => invoke<void>("set_recheck_days", { days }),
-  setBrowserExtension: (enabled: boolean) => invoke<void>("set_browser_extension", { enabled }),
   setBackgroundChecks: (enabled: boolean) => invoke<void>("set_background_checks", { enabled }),
   setKeepInTray: (enabled: boolean) => invoke<void>("set_keep_in_tray", { enabled }),
   backgroundCheckStatus: () => invoke<BackgroundStatus>("background_check_status"),
@@ -345,7 +340,6 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   /** The user has seen the links that stopped working. */
   markBrokenSeen: () => invoke<void>("mark_broken_seen"),
-  extensionFolder: () => invoke<string>("extension_folder"),
   /** Writes a cleaned bookmark file to `path`, which the user picked. */
   exportBookmarks: (path: string, options: ExportOptions) => invoke<ExportReport>("export_bookmarks", { path, options }),
   /** Returns how many links will be checked. */
