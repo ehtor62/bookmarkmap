@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "bookmarkmap"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "candle-core",
  "candle-transformers",
