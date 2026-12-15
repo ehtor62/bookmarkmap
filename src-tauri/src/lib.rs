@@ -1,3 +1,4 @@
+mod autostart;
 mod db;
 mod export;
 mod library;
@@ -124,10 +125,31 @@ fn set_background_checks(db: State<'_, Db>, enabled: bool) -> Result<(), String>
 }
 
 /// Closing the window keeps BookmarkMap running in the notification area.
+/// Starting with Windows needs this, so switching it off ends that too.
 #[tauri::command]
 fn set_keep_in_tray(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    if !enabled {
+        autostart::set_enabled(false)?;
+    }
     tray::set_keep_running(&app, enabled).map_err(|e| format!("Could not show the icon: {e}"))?;
     with_db(&db, |conn| library::set_keep_in_tray(conn, enabled))
+}
+
+/// Whether BookmarkMap starts with Windows; `None` on other systems.
+#[tauri::command(async)]
+fn autostart_status() -> Option<autostart::Status> {
+    autostart::status()
+}
+
+/// Starts BookmarkMap quietly when the user signs in to Windows. It then
+/// keeps running with its window closed, so that is switched on as well.
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    autostart::set_enabled(enabled)?;
+    if enabled {
+        set_keep_in_tray(app, db, true)?;
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -323,8 +345,13 @@ fn regroup_topics(app: tauri::AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         // Starting BookmarkMap again shows the window that is already open
-        // (perhaps hidden in the notification area).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_window(app)))
+        // (perhaps hidden in the notification area), unless it is Windows
+        // starting it quietly while it already runs.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !autostart::is_quiet(args) {
+                tray::show_window(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -349,10 +376,19 @@ pub fn run() {
             }
             // Name topics left unnamed (e.g. the app closed while naming).
             let _ = writer::start(app.handle(), false);
-            if let Ok(settings) = with_db(&app.state::<Db>(), |conn| library::settings(conn)) {
-                if let Err(e) = tray::set_keep_running(app.handle(), settings.keep_in_tray) {
-                    eprintln!("Could not show the icon in the notification area: {e}");
-                }
+            autostart::repair();
+            // Started by Windows: only the icon. The updater passes the old
+            // version's arguments on, but then the user is waiting for the window.
+            let updated = with_db(&app.state::<Db>(), |conn| library::take_show_after_update(conn)).unwrap_or(false);
+            let mut quiet = autostart::is_quiet(std::env::args()) && !updated;
+            let keep = with_db(&app.state::<Db>(), |conn| library::settings(conn)).is_ok_and(|s| s.keep_in_tray);
+            if let Err(e) = tray::set_keep_running(app.handle(), keep || quiet) {
+                eprintln!("Could not show the icon in the notification area: {e}");
+                quiet = false; // without the icon nobody could open the window
+            }
+            // The window is made hidden (tauri.conf.json), so a quiet start doesn't flash.
+            if !quiet {
+                tray::show_window(app.handle());
             }
             // Recheck due links a few at a time while the app runs.
             linkcheck::background::spawn(app.handle().clone());
@@ -384,6 +420,8 @@ pub fn run() {
             set_recheck_days,
             set_background_checks,
             set_keep_in_tray,
+            autostart_status,
+            set_autostart,
             background_check_status,
             mark_broken_seen,
             set_check_updates,

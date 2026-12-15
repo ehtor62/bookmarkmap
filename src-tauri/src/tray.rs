@@ -18,14 +18,17 @@ pub struct TrayState {
 
 /// Shows the icon (or removes it) to match the setting.
 pub fn set_keep_running<R: Runtime>(app: &AppHandle<R>, keep: bool) -> tauri::Result<()> {
-    app.state::<TrayState>().keep.store(keep, Ordering::SeqCst);
-    if !keep {
+    if keep && app.tray_by_id(TRAY_ID).is_none() {
+        add_icon(app)?;
+    } else if !keep {
         app.remove_tray_by_id(TRAY_ID);
-        return Ok(());
     }
-    if app.tray_by_id(TRAY_ID).is_some() {
-        return Ok(());
-    }
+    // Only once there is an icon to open the window with again.
+    app.state::<TrayState>().keep.store(keep, Ordering::SeqCst);
+    Ok(())
+}
+
+fn add_icon<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open BookmarkMap", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit BookmarkMap", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;

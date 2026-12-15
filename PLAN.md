@@ -123,7 +123,15 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - A link that worked and fails now is checked again in the next round, and only a second failure is saved, so a site that is down for a few minutes isn't reported. When a working link breaks, the time is saved (`link_checks.broke_at`, schema v12) and cleared when it works again; a manual check saves it at once.
 - The app says how many links stopped working since the user last looked ("Show them" filters the list to "Stopped working"); the details panel says when. A manual check stops the current round, and rounds wait while it runs.
 - Optional (off by default): closing the window keeps BookmarkMap running in the notification area, where the icon's tooltip shows how many links stopped working. Starting the app again shows the running one (single instance).
-- Rounds only run while the app runs. Starting with Windows could come later.
+- Rounds only run while the app runs; it can start with Windows (below).
+
+## Starting with Windows
+
+- Done (M12): a setting, off by default. When the user signs in, Windows starts BookmarkMap without a window (`--background`): only the icon in the notification area, from where it watches the browsers and rechecks links. It needs "Keep running when the window is closed", so switching it on switches that on too, and switching that off ends both.
+- It is an entry named `BookmarkMap` in the user's `Run` registry key, with no copy in the database, so switching it off in Windows' own settings or the Task Manager shows in the app too. If the app is installed again in another folder, its next start corrects the entry.
+- The .exe uninstaller removes the entry (Tauri's template does so for an entry with the product's name). The .msi doesn't: a leftover entry points to a program that is gone, and Windows skips it.
+- The updater starts the new version with the old one's arguments. The app therefore notes before an update that the next start should show the window.
+- Development builds can't be started this way, because they need the development server.
 
 ## Browser extension (removed)
 
@@ -154,6 +162,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - M7 and M11 Browser extension: built, then removed again (see "Browser extension")
 - [x] M8 Writing AI (optional, local): plain English names for topics and themes, one-sentence summaries of bookmarks
 - [x] M9 Background rechecks: due links are checked a few at a time while the app runs; links that stopped working are reported
+- [x] M12 Start with Windows (optional): quietly, as an icon in the notification area
 
 ### Phase 3: Everywhere
 - macOS (with Safari) and Linux builds

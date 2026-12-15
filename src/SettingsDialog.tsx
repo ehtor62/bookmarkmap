@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, AppStatus, Settings, UpdateInfo } from "./api";
+import { api, AppStatus, AutostartStatus, Settings, UpdateInfo } from "./api";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -43,6 +43,25 @@ export function SettingsDialog({
       api.appStatus().then(setStatus).catch(() => setStatus(null));
     } else if (!open && d.open) d.close();
   }, [open]);
+
+  // Starting with Windows: read each time, as it can be changed in Windows too.
+  const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setAutostartError(null);
+    api.autostartStatus().then(setAutostart).catch(() => setAutostart(null));
+  }, [open]);
+  const changeAutostart = async (enabled: boolean) => {
+    setAutostartError(null);
+    try {
+      await api.setAutostart(enabled);
+      if (enabled && !settings.keepInTray) onChange({ ...settings, keepInTray: true });
+    } catch (e) {
+      setAutostartError(String(e));
+    }
+    api.autostartStatus().then(setAutostart).catch(() => {});
+  };
 
   const [confirmRemove, setConfirmRemove] = useState(false);
   // Checking for a newer version by hand.
@@ -113,7 +132,12 @@ export function SettingsDialog({
           <input
             type="checkbox"
             checked={settings.keepInTray}
-            onChange={(e) => onChange({ ...settings, keepInTray: e.currentTarget.checked })}
+            onChange={(e) => {
+              const keepInTray = e.currentTarget.checked;
+              onChange({ ...settings, keepInTray });
+              // Starting with Windows needs it, so the app switches that off too.
+              if (!keepInTray) setAutostart((a) => a && { ...a, enabled: false });
+            }}
           />
           <span>
             Keep running when the window is closed
@@ -123,6 +147,25 @@ export function SettingsDialog({
             </span>
           </span>
         </label>
+        {autostart && (
+          <label className="setting">
+            <input
+              type="checkbox"
+              checked={autostart.enabled}
+              disabled={!autostart.available && !autostart.enabled}
+              onChange={(e) => changeAutostart(e.currentTarget.checked)}
+            />
+            <span>
+              Start with Windows
+              <span className="muted small">
+                {autostart.available
+                  ? "When you sign in, BookmarkMap starts without a window, as an icon in the notification area. This also keeps it running when you close the window."
+                  : "Only the installed BookmarkMap can do this, not this development build."}
+              </span>
+              {autostartError && <span className="small error-text">{autostartError}</span>}
+            </span>
+          </label>
+        )}
         <label className="setting setting-inline">
           <span>Check links again after</span>
           <select

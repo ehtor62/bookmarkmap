@@ -92,6 +92,8 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     if state.installing.swap(true, Ordering::SeqCst) {
         return Err("The update is already being installed.".into());
     }
+    // On Windows the installer ends this program, so this is noted beforehand.
+    let _ = with_db(&app.state::<Db>(), |conn| library::set_show_after_update(conn, true));
     let mut done = 0u64;
     let mut last_sent = 0u64;
     let result = update
@@ -108,7 +110,10 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
         )
         .await;
     state.installing.store(false, Ordering::SeqCst);
-    result.map_err(|e| format!("Could not install the update: {e}"))?;
+    if let Err(e) = result {
+        let _ = with_db(&app.state::<Db>(), |conn| library::set_show_after_update(conn, false));
+        return Err(format!("Could not install the update: {e}"));
+    }
     // Windows has already closed the app at this point; elsewhere restart.
     app.restart();
 }

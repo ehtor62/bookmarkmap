@@ -79,6 +79,13 @@ export interface Settings {
   checkUpdates: boolean;
 }
 
+/** Starting with Windows. */
+export interface AutostartStatus {
+  enabled: boolean;
+  /** False in a development build, which can't start by itself. */
+  available: boolean;
+}
+
 /** A newer version of BookmarkMap. */
 export interface UpdateInfo {
   version: string;
@@ -330,6 +337,10 @@ export const api = {
   setRecheckDays: (days: number) => invoke<void>("set_recheck_days", { days }),
   setBackgroundChecks: (enabled: boolean) => invoke<void>("set_background_checks", { enabled }),
   setKeepInTray: (enabled: boolean) => invoke<void>("set_keep_in_tray", { enabled }),
+  /** Null on systems where BookmarkMap can't start by itself. */
+  autostartStatus: () => invoke<AutostartStatus | null>("autostart_status"),
+  /** Switching it on also switches on "keep running when the window is closed". */
+  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
   backgroundCheckStatus: () => invoke<BackgroundStatus>("background_check_status"),
   setCheckUpdates: (enabled: boolean) => invoke<void>("set_check_updates", { enabled }),
   /** Asks GitHub for a newer version; null when this is the newest. */

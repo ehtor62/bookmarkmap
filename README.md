@@ -22,6 +22,8 @@ Milestone **M9** (background rechecks) is done. While BookmarkMap is open, it qu
 
 Milestone **M10** (auto-updates) is done. BookmarkMap looks for new versions on GitHub once a day and installs them when you say so. Updates are signed, and the app refuses one that isn't.
 
+Milestone **M12** (start with Windows) is done. If you switch it on in Settings, BookmarkMap starts when you sign in to Windows, without a window: just its icon in the notification area. Switch it off there or in Windows' own settings (Apps › Startup).
+
 Milestones M7 and M11 were a browser extension, which has been removed again: BookmarkMap reads the bookmarks of all browsers by itself.
 
 ## Tech
@@ -79,6 +81,7 @@ cargo test writes_names_and_summaries -- --ignored --nocapture    # sample names
 src/                 UI (React)
 src-tauri/src/       backend (Rust)
   lib.rs             app startup and commands the UI can call
+  autostart.rs       starting with Windows, without a window
   db.rs              SQLite database and schema migrations
   export.rs          writing a cleaned bookmark file
   library.rs         scanning: keeps the database in step with the sources

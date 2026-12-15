@@ -29,6 +29,8 @@ const SETTING_RECHECK_DAYS: &str = "recheck_days";
 const SETTING_BACKGROUND_CHECKS: &str = "background_checks";
 const SETTING_KEEP_IN_TRAY: &str = "keep_in_tray";
 const SETTING_CHECK_UPDATES: &str = "check_updates";
+/// An update is being installed: the new version shows its window.
+const SETTING_SHOW_AFTER_UPDATE: &str = "show_after_update";
 /// Links that broke before this time (unix ms) were already shown to the user.
 const SETTING_BROKEN_SEEN_AT: &str = "broken_seen_at";
 /// Link statuses that mean the link works.
@@ -552,6 +554,21 @@ pub fn set_check_updates(conn: &Connection, enabled: bool) -> Result<()> {
     set_setting(conn, SETTING_CHECK_UPDATES, if enabled { "1" } else { "0" })
 }
 
+/// Before an update: the new version should show its window, even if this one
+/// was started without.
+pub fn set_show_after_update(conn: &Connection, show: bool) -> Result<()> {
+    set_setting(conn, SETTING_SHOW_AFTER_UPDATE, if show { "1" } else { "0" })
+}
+
+/// Whether this is the first start after an update (asked once per start).
+pub fn take_show_after_update(conn: &Connection) -> Result<bool> {
+    let show = setting(conn, SETTING_SHOW_AFTER_UPDATE)?.as_deref() == Some("1");
+    if show {
+        set_show_after_update(conn, false)?;
+    }
+    Ok(show)
+}
+
 pub fn set_background_checks(conn: &Connection, enabled: bool) -> Result<()> {
     set_setting(conn, SETTING_BACKGROUND_CHECKS, if enabled { "1" } else { "0" })
 }
@@ -864,6 +881,11 @@ mod tests {
         let s = settings(&conn).unwrap();
         assert!(!s.watch_browsers);
         assert_eq!(s.recheck_days, 1, "at least one day");
+
+        assert!(!take_show_after_update(&conn).unwrap());
+        set_show_after_update(&conn, true).unwrap();
+        assert!(take_show_after_update(&conn).unwrap());
+        assert!(!take_show_after_update(&conn).unwrap(), "only once");
     }
 
     #[test]
