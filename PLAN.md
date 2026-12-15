@@ -94,6 +94,8 @@ Rough time for 6,000 bookmarks: the quick map in seconds, link checks in about 1
 A file watcher notices changes to the browsers' bookmark files while the app runs and places new bookmarks into topics automatically.
 
 - Done (M6): each switched-on browser profile's folder is watched (browsers replace their bookmark file rather than writing into it). When its bookmark file changes, only that profile is read again, once the file has been quiet for 8 seconds, or at the latest after a minute (Firefox writes its database often while you browse). Firefox is read from a copy, so reading never triggers the watcher. New bookmarks are understood and placed into topics as usual, with a short notice. Settings can switch watching off.
+- Done (M13): bookmarks saved while BookmarkMap was closed. Five seconds after a start (and when watching is switched on) the app reads all switched-on browser profiles once, including profiles that are new on the computer; about half a second for 8,500 entries in five browsers. Not before the user's first scan, and not with watching switched off.
+- Bookmarks that arrive while the AI or the grouping is busy are taken up in a short run right after it.
 
 ## Settings, export and installer
 
@@ -163,6 +165,7 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M8 Writing AI (optional, local): plain English names for topics and themes, one-sentence summaries of bookmarks
 - [x] M9 Background rechecks: due links are checked a few at a time while the app runs; links that stopped working are reported
 - [x] M12 Start with Windows (optional): quietly, as an icon in the notification area
+- [x] M13 Catch up at start: bookmarks saved while the app was closed are noticed without a scan
 
 ### Phase 3: Everywhere
 - macOS (with Safari) and Linux builds

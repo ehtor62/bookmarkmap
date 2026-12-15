@@ -5,6 +5,9 @@
 //! track). When a bookmark file changes, that profile is read again once
 //! things have been quiet for a few seconds. New bookmarks are then
 //! understood and placed into topics as usual.
+//!
+//! Bookmarks saved while nobody was watching are caught up with shortly
+//! after the app starts, and when the user switches watching on.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -26,6 +29,8 @@ const QUIET: Duration = Duration::from_secs(8);
 /// ... but at the latest this long after the first change (Firefox writes
 /// its database often while you browse).
 const MAX_WAIT: Duration = Duration::from_secs(60);
+/// Catch up once the window has loaded and listens for changes.
+const CATCH_UP_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +104,31 @@ pub fn restart(app: &AppHandle) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Reads the browsers once, for what changed while nobody was watching.
+pub fn catch_up(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CATCH_UP_AFTER);
+        let wanted = with_db(&app.state::<Db>(), |conn| {
+            if library::sources_to_catch_up(conn)?.is_empty() {
+                return Ok(Vec::new());
+            }
+            library::discover_sources(conn, now_ms())?;
+            library::sources_to_catch_up(conn)
+        });
+        match wanted {
+            Ok(ids) if !ids.is_empty() => {
+                // There may be new browser profiles to watch. First watch, then
+                // read, so no change falls in between.
+                let _ = restart(&app);
+                rescan(&app, &ids);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("Could not look for new bookmarks: {e}"),
+        }
+    });
 }
 
 /// The profiles whose bookmark file `path` is (or belongs to, like Firefox's

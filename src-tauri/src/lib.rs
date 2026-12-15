@@ -111,7 +111,11 @@ fn list_bookmarks(db: State<'_, Db>) -> Result<Vec<BookmarkItem>, String> {
 #[tauri::command(async)]
 fn set_watch_browsers(app: tauri::AppHandle, db: State<'_, Db>, enabled: bool) -> Result<(), String> {
     with_db(&db, |conn| library::set_watch_browsers(conn, enabled))?;
-    watch::restart(&app)
+    watch::restart(&app)?;
+    if enabled {
+        watch::catch_up(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -374,6 +378,8 @@ pub fn run() {
             if let Err(e) = watch::restart(app.handle()) {
                 eprintln!("Could not watch the browsers' bookmark files: {e}");
             }
+            // Bookmarks saved while the app was closed.
+            watch::catch_up(app.handle());
             // Name topics left unnamed (e.g. the app closed while naming).
             let _ = writer::start(app.handle(), false);
             autostart::repair();

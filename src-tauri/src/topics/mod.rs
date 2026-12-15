@@ -30,6 +30,8 @@ pub const UPDATED_EVENT: &str = "topics-updated";
 #[derive(Default)]
 pub struct TopicsState {
     pub running: AtomicBool,
+    /// More bookmarks were understood during a run: look again after it.
+    again: AtomicBool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,9 +77,14 @@ pub fn overview(conn: &Connection, running: bool) -> rusqlite::Result<Overview> 
 /// and place new bookmarks into the existing topics.
 pub fn start(app: &AppHandle, regroup: bool) -> Result<(), String> {
     let state = app.state::<TopicsState>();
-    if state.running.swap(true, Ordering::SeqCst) {
-        return Err("Topics are already being worked out.".into());
+    // Noted before looking whether a run is on, so that run can't miss it.
+    if !regroup {
+        state.again.store(true, Ordering::SeqCst);
     }
+    if state.running.swap(true, Ordering::SeqCst) {
+        return if regroup { Err("Topics are already being worked out.".into()) } else { Ok(()) };
+    }
+    state.again.store(false, Ordering::SeqCst);
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Db>();
@@ -92,6 +99,9 @@ pub fn start(app: &AppHandle, regroup: bool) -> Result<(), String> {
             Err(e) => Updated { what: "nothing", error: Some(e) },
         };
         let _ = app.emit(UPDATED_EVENT, updated);
+        if app.state::<TopicsState>().again.swap(false, Ordering::SeqCst) {
+            let _ = start(&app, false);
+        }
     });
     Ok(())
 }

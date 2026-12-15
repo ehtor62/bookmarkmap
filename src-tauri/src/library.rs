@@ -597,6 +597,21 @@ pub fn watched_files(conn: &Connection) -> Result<Vec<(i64, PathBuf)>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The browser profiles to read again after a start, for bookmarks saved while
+/// the app was closed. None if the user switched watching off, or never
+/// scanned: the first scan is theirs to start.
+pub fn sources_to_catch_up(conn: &Connection) -> Result<Vec<i64>> {
+    let scanned: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sources WHERE last_scanned_at IS NOT NULL AND browser NOT IN (?1, ?2))",
+        [HTML_FILE, SAVED],
+        |r| r.get(0),
+    )?;
+    if !scanned || !settings(conn)?.watch_browsers {
+        return Ok(Vec::new());
+    }
+    Ok(watched_files(conn)?.into_iter().map(|(id, _)| id).collect())
+}
+
 /// Changes whenever bookmarks are added, removed or moved: to tell whether a
 /// scan found anything.
 pub fn fingerprint(conn: &Connection) -> Result<(i64, f64, f64)> {
@@ -863,6 +878,25 @@ mod tests {
         store_check(&conn, 1, &check, 300).unwrap();
         let text: String = conn.query_row("SELECT text FROM pages WHERE bookmark_id = 1", [], |r| r.get(0)).unwrap();
         assert_eq!(text, "Boil water.");
+    }
+
+    #[test]
+    fn catches_up_only_with_browsers_the_user_wants_read() {
+        let (_d, conn) = setup();
+        assert!(sources_to_catch_up(&conn).unwrap().is_empty(), "never scanned");
+        conn.execute(
+            "INSERT INTO sources (id, browser, profile, path, last_scanned_at) VALUES (3, ?1, 'file', 'c', 5)",
+            [HTML_FILE],
+        )
+        .unwrap();
+        assert!(sources_to_catch_up(&conn).unwrap().is_empty(), "only a file was imported");
+
+        conn.execute("UPDATE sources SET last_scanned_at = 5 WHERE id = 1", []).unwrap();
+        assert_eq!(sources_to_catch_up(&conn).unwrap(), [1, 2], "a browser found since then too");
+        conn.execute("UPDATE sources SET enabled = 0 WHERE id = 2", []).unwrap();
+        assert_eq!(sources_to_catch_up(&conn).unwrap(), [1]);
+        set_watch_browsers(&conn, false).unwrap();
+        assert!(sources_to_catch_up(&conn).unwrap().is_empty());
     }
 
     #[test]

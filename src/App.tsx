@@ -221,6 +221,8 @@ function App() {
   const lastReload = useRef(0);
   /** Runs started by the app itself only report problems, not success. */
   const quietAiRun = useRef(false);
+  /** New bookmarks arrived while the AI was working, too late for that run. */
+  const aiMissedSome = useRef(false);
 
   const reload = useCallback(async () => {
     lastReload.current = Date.now();
@@ -343,6 +345,7 @@ function App() {
   /** After new bookmarks or page texts arrive: let the AI catch up, if it is set up. */
   const understandIfReady = useCallback(async () => {
     const status = await refreshAi().catch(() => null);
+    if (status?.running) aiMissedSome.current = true;
     if (status?.modelInstalled && status.pending > 0 && !status.running) {
       await startUnderstanding(true);
     }
@@ -463,7 +466,10 @@ function App() {
       const summary = understandSummary(f);
       if (summary && (!quietAiRun.current || summary.kind === "error")) setNotice(summary);
       quietAiRun.current = false;
-      refreshAi().catch(() => {});
+      const missed = aiMissedSome.current;
+      aiMissedSome.current = false;
+      if (missed && !f.error && !f.cancelled) understandIfReady().catch(() => {});
+      else refreshAi().catch(() => {});
       // The app now places the new bookmarks into topics (or groups them the first time).
       refreshTopics().catch(() => {});
     });
@@ -471,7 +477,7 @@ function App() {
       progressSub.then((un) => un());
       finishedSub.then((un) => un());
     };
-  }, [refreshAi, refreshTopics]);
+  }, [refreshAi, refreshTopics, understandIfReady]);
 
   // Searching by meaning needs understood bookmarks.
   useEffect(() => {

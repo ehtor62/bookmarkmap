@@ -103,10 +103,10 @@ export function SettingsDialog({
             onChange={(e) => onChange({ ...settings, watchBrowsers: e.currentTarget.checked })}
           />
           <span>
-            Notice new bookmarks while BookmarkMap is open
+            Notice new bookmarks by itself
             <span className="muted small">
-              Watches your browsers' bookmark files and reads them again when they change. Without this, use
-              “Scan”.
+              Reads your browsers' bookmark files when BookmarkMap starts, and again when they change while it
+              runs. Without this, use “Scan”.
             </span>
           </span>
         </label>
