@@ -1064,6 +1064,11 @@ button:disabled {
   margin-top: 18px;
 }
 
+.dialog-buttons button {
+  width: auto;
+  flex-shrink: 0;
+}
+
 .setting.setting-inline {
   align-items: center;
 }
@@ -1155,4 +1160,341 @@ button.danger {
   white-space: pre-line;
   max-height: 140px;
   overflow-y: auto;
+}
+
+/* Folders: the user's own new structure */
+
+.folders-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.folders-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.folders-progress {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.folders-progress .progress-track {
+  flex: 0 1 160px;
+  background: var(--border);
+}
+
+.folders-bar button.secondary {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folders-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(190px, 30%, 320px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.folders-tree,
+.folders-list {
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.folders-tree {
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.folders-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.folder-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 6px 1px 0;
+  border-radius: 5px;
+}
+
+.folder-line:hover {
+  background: var(--surface-2);
+}
+
+.folder-line.selected {
+  background: var(--info-bg);
+}
+
+.folder-line.selected .folder-name {
+  color: var(--accent);
+}
+
+.folder-line.over,
+.folder-top-drop.over {
+  background: var(--info-bg);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.folder-line .count {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.folder-name {
+  font-size: 13px;
+}
+
+.folder-name:hover {
+  background: none;
+}
+
+.folder-name.special {
+  font-weight: 600;
+}
+
+.folder-done {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--good);
+}
+
+.folder-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.folder-top-drop {
+  margin: 6px 0;
+  padding: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.folder-new {
+  margin: 10px 0 8px;
+}
+
+.folders-replace p {
+  margin: 0 0 6px;
+}
+
+.folders-arrival {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.folders-arrival h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.folders-arrival p {
+  margin: 0 0 6px;
+}
+
+.folders-ok {
+  color: var(--good);
+}
+
+.folders-warning {
+  color: var(--warn);
+}
+
+.folders-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folders-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 14px 0;
+}
+
+.folders-head h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folders-head-actions {
+  flex-shrink: 0;
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.folders-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.folders-actions button.secondary,
+.folders-actions select {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.folders-actions select {
+  max-width: 240px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.folders-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  user-select: none;
+}
+
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 49px;
+}
+
+.folder-row:hover {
+  background: var(--surface-2);
+}
+
+.folder-row.selected {
+  background: var(--info-bg);
+}
+
+.folder-check {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.folder-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.folder-row-title,
+.folder-row-place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-row-title {
+  font-weight: 500;
+}
+
+.folder-tag {
+  flex-shrink: 1;
+  max-width: 32%;
+}
+
+.folder-right {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.folder-suggestion.secondary.compact {
+  flex-shrink: 0;
+  max-width: 34%;
+  padding: 3px 10px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-suggestion.unsure {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.folders-more {
+  margin: 10px;
+  width: calc(100% - 20px) !important;
+}
+
+.folders-start {
+  max-width: 560px;
+  margin: 8vh auto 0;
+}
+
+.folders-start h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.folders-start-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 10px;
+}
+
+/* What hangs on the mouse while dragging */
+.drag-ghost {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  max-width: 280px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-root input {
+  flex: 1;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
 }

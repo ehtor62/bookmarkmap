@@ -2,14 +2,14 @@
 //! browsers' own bookmarks: cleanups end up in a file in the standard
 //! bookmark format (Netscape HTML), which every browser can import.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::library::{self, BookmarkItem, SourceInfo};
-use crate::topics;
+use crate::{plan, topics};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +18,8 @@ pub enum Arrange {
     Folders,
     /// One folder per theme with a folder per topic inside.
     Topics,
+    /// The user's own new folders, all inside one main folder.
+    Plan,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -30,6 +32,8 @@ pub struct ExportOptions {
     pub use_new_addresses: bool,
     /// Only these bookmarks (what the list shows); `None` for all of them.
     pub ids: Option<Vec<i64>>,
+    /// The main folder's name, for `Arrange::Plan`.
+    pub root: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,14 +57,19 @@ impl<'a> Folder<'a> {
     }
 }
 
-const BROKEN: &[&str] = &["dead", "soft_dead", "parked"];
+pub const BROKEN: &[&str] = &["dead", "soft_dead", "parked"];
 
 pub fn export(conn: &Connection, path: &Path, options: &ExportOptions) -> Result<ExportReport, String> {
     let bookmarks = library::list_bookmarks(conn).map_err(|e| e.to_string())?;
     let sources = library::list_sources(conn).map_err(|e| e.to_string())?;
     let themes = topics::store::themes(conn).map_err(|e| e.to_string())?;
-    let (html, report) = build(&bookmarks, &sources, &themes, options);
+    let plan = plan::export_paths(conn).map_err(|e| e.to_string())?;
+    let (html, report) = build(&bookmarks, &sources, &themes, &plan, options);
     std::fs::write(path, html).map_err(|e| format!("Could not write the file: {e}"))?;
+    if options.arrange == Arrange::Plan {
+        // To find it in the browsers after the import.
+        plan::remember_root(conn, &plan::root_name(options.root.as_deref())).map_err(|e| e.to_string())?;
+    }
     Ok(report)
 }
 
@@ -68,8 +77,10 @@ fn build(
     bookmarks: &[BookmarkItem],
     sources: &[SourceInfo],
     themes: &[topics::store::ThemeInfo],
+    plan: &HashMap<i64, Vec<String>>,
     options: &ExportOptions,
 ) -> (String, ExportReport) {
+    let main_folder = plan::root_name(options.root.as_deref());
     let wanted: Option<std::collections::HashSet<i64>> = options.ids.as_ref().map(|ids| ids.iter().copied().collect());
     let topic_place: std::collections::HashMap<i64, [String; 2]> = themes
         .iter()
@@ -107,6 +118,10 @@ fn build(
                 Some(place) => place.to_vec(),
                 None => vec!["Not in a topic".into()],
             },
+            Arrange::Plan => {
+                let unsorted = || vec![plan::UNSORTED.to_string()];
+                std::iter::once(main_folder.clone()).chain(plan.get(&b.id).cloned().unwrap_or_else(unsorted)).collect()
+            }
             Arrange::Folders => match b.locations.first() {
                 Some(l) => std::iter::once(source_name(l.source_id))
                     .chain(l.folder_path.split('/').filter(|s| !s.is_empty()).map(String::from))
@@ -211,8 +226,8 @@ mod tests {
     #[test]
     fn exports_a_file_browsers_can_read_back() {
         let (bookmarks, sources, themes) = sample();
-        let options = ExportOptions { arrange: Arrange::Folders, leave_out_broken: true, use_new_addresses: true, ids: None };
-        let (html, report) = build(&bookmarks, &sources, &themes, &options);
+        let options = ExportOptions { arrange: Arrange::Folders, leave_out_broken: true, use_new_addresses: true, ids: None, root: None };
+        let (html, report) = build(&bookmarks, &sources, &themes, &HashMap::new(), &options);
         assert_eq!((report.exported, report.left_out_broken, report.new_addresses), (2, 1, 1));
         let back = crate::sources::html::parse(&html);
         let found: Vec<(&str, &str, &str)> =
@@ -230,12 +245,38 @@ mod tests {
     #[test]
     fn arranges_by_topic_and_exports_only_the_chosen() {
         let (bookmarks, sources, themes) = sample();
-        let options = ExportOptions { arrange: Arrange::Topics, leave_out_broken: false, use_new_addresses: false, ids: Some(vec![2, 3]) };
-        let (html, report) = build(&bookmarks, &sources, &themes, &options);
+        let options = ExportOptions { arrange: Arrange::Topics, leave_out_broken: false, use_new_addresses: false, ids: Some(vec![2, 3]), root: None };
+        let (html, report) = build(&bookmarks, &sources, &themes, &HashMap::new(), &options);
         assert_eq!(report.exported, 2);
         let back = crate::sources::html::parse(&html);
         let found: Vec<(&str, &str)> = back.iter().map(|b| (b.url.as_str(), b.folder_path.as_str())).collect();
         // Folders are sorted by name.
         assert_eq!(found, [("https://moved.test/x", "food · cooking/moving"), ("https://old.test/", "food · cooking/pasta · sauce")]);
+    }
+
+    #[test]
+    fn puts_the_new_folders_into_one_main_folder() {
+        let (bookmarks, sources, themes) = sample();
+        let plan = HashMap::from([(1, vec!["Food".to_string(), "Pasta & co".to_string()]), (2, vec!["Food".to_string()])]);
+        let options = ExportOptions {
+            arrange: Arrange::Plan,
+            leave_out_broken: false,
+            use_new_addresses: false,
+            ids: None,
+            root: Some(" My main folder ".into()),
+        };
+        let (html, report) = build(&bookmarks, &sources, &themes, &plan, &options);
+        assert_eq!(report.exported, 3);
+        let back = crate::sources::html::parse(&html);
+        let mut found: Vec<(&str, &str)> = back.iter().map(|b| (b.url.as_str(), b.folder_path.as_str())).collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("https://moved.test/x", "My main folder/Not sorted yet"),
+                ("https://old.test/", "My main folder/Food"),
+                ("https://pasta.test/a", "My main folder/Food/Pasta & co"),
+            ]
+        );
     }
 }

@@ -294,7 +294,68 @@ export interface MapData {
   points: MapPoint[];
 }
 
-export type ExportArrange = "folders" | "topics";
+/** A folder of the user's own new structure. */
+export interface FolderInfo {
+  id: number;
+  /** Null at the top level. */
+  parentId: number | null;
+  name: string;
+}
+
+export interface FolderItem {
+  bookmarkId: number;
+  folderId: number;
+  /** The user put it there or agreed; otherwise it is the AI's proposal. */
+  confirmed: boolean;
+}
+
+export interface FolderPlan {
+  folders: FolderInfo[];
+  items: FolderItem[];
+  /** What "Undo" would take back. */
+  undo: string | null;
+}
+
+export type FolderChange =
+  | { kind: "propose" }
+  | { kind: "createFolder"; parentId: number | null; name: string }
+  | { kind: "renameFolder"; id: number; name: string }
+  | { kind: "moveFolder"; id: number; parentId: number | null }
+  | { kind: "deleteFolder"; id: number }
+  /** Null: back to "not sorted yet". */
+  | { kind: "moveItems"; ids: number[]; folderId: number | null }
+  | { kind: "confirm"; ids: number[] }
+  /** Pairs of bookmark and folder. */
+  | { kind: "accept"; items: [number, number][] };
+
+/** A folder for a bookmark that is in none yet. */
+export interface FolderSuggestion {
+  bookmarkId: number;
+  folderId: number;
+  /** Many similar bookmarks are in that folder. */
+  sure: boolean;
+}
+
+/** Whether the exported folders have arrived in a browser. */
+export interface ImportStatus {
+  /** The exported main folder found in a browser; null before the first import. */
+  root: string | null;
+  browsers: {
+    sourceId: number;
+    there: number;
+    /** Not there, and broken. */
+    broken: number;
+    /** Bookmarks that are not there and would be lost with the old folders. */
+    missing: number[];
+    /** Bookmarks this browser has outside the new main folder. */
+    outside: number;
+  }[];
+  /** A main folder name for the next export that no browser has yet. */
+  nextRoot: string;
+}
+
+/** "plan": the user's own new folders, inside one main folder. */
+export type ExportArrange = "folders" | "topics" | "plan";
 
 export interface ExportOptions {
   arrange: ExportArrange;
@@ -302,6 +363,8 @@ export interface ExportOptions {
   useNewAddresses: boolean;
   /** Only these bookmarks; null for all. */
   ids: number[] | null;
+  /** The main folder's name, for "plan". */
+  root: string | null;
 }
 
 export interface ExportReport {
@@ -353,6 +416,13 @@ export const api = {
   markBrokenSeen: () => invoke<void>("mark_broken_seen"),
   /** Writes a cleaned bookmark file to `path`, which the user picked. */
   exportBookmarks: (path: string, options: ExportOptions) => invoke<ExportReport>("export_bookmarks", { path, options }),
+  /** The user's own new folders and what is in them. */
+  folderPlan: () => invoke<FolderPlan>("folder_plan"),
+  changeFolderPlan: (change: FolderChange) => invoke<FolderPlan>("change_folder_plan", { change }),
+  undoFolderPlan: () => invoke<FolderPlan>("undo_folder_plan"),
+  folderSuggestions: () => invoke<FolderSuggestion[]>("folder_suggestions"),
+  /** `today`: YYYY-MM-DD, for the next main folder's name. */
+  folderImportStatus: (today: string) => invoke<ImportStatus>("folder_import_status", { today }),
   /** Returns how many links will be checked. */
   startLinkCheck: (recheckAll: boolean) => invoke<number>("start_link_check", { recheckAll }),
   cancelLinkCheck: () => invoke<void>("cancel_link_check"),

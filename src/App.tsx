@@ -36,6 +36,7 @@ import { ageRatio, formatAge, formatBytes, formatDate, formatFolder, formatNumbe
 import { HEALTH_FILTERS, HealthFilter, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 import { AGE_FILTERS, AgeFilter, matchesAge } from "./filters";
 import { ExportDialog } from "./ExportDialog";
+import { FoldersView } from "./FoldersView";
 import { SettingsDialog } from "./SettingsDialog";
 import { countTopics, filterLabel, indexTopics, matchesTopic, TopicFilter, TopicIndex } from "./topics";
 import { TopicsPanel } from "./TopicsPanel";
@@ -197,7 +198,9 @@ function App() {
   const [sort, setSort] = useState<SortKey>("newest");
   const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
   const [ageFilter, setAgeFilter] = useState<AgeFilter>("any");
-  const [exportOpen, setExportOpen] = useState(false);
+  /** The export dialog, opened for the new folders ("plan") or in general. */
+  const [exportOpen, setExportOpen] = useState<false | "general" | "plan">(false);
+  const [folderExports, setFolderExports] = useState(0);
   // Only bookmarks saved in this browser profile or file (its source id).
   const [sourceFilter, setSourceFilter] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
@@ -215,7 +218,7 @@ function App() {
   const [meaningBusy, setMeaningBusy] = useState(false);
   const [topics, setTopics] = useState<TopicsOverview | null>(null);
   const [topicFilter, setTopicFilter] = useState<TopicFilter | null>(null);
-  const [view, setView] = useState<"list" | "map">("list");
+  const [view, setView] = useState<"list" | "map" | "folders">("list");
   const [mapData, setMapData] = useState<MapData | null>(null);
   const deferredQuery = useDeferredValue(query);
   const lastReload = useRef(0);
@@ -722,6 +725,14 @@ function App() {
   const bookmarkById = useMemo(() => new Map(bookmarks.map((b) => [b.id, b])), [bookmarks]);
   /** On the map, what the search and filters find stands out. */
   const highlight = useMemo(() => (filtered ? new Set(visible.map((b) => b.id)) : null), [filtered, visible]);
+  const nameOfSource = useCallback(
+    (id: number) => {
+      const s = sourceById.get(id);
+      return s ? sourceName(s, sources) : "Your browser";
+    },
+    [sourceById, sources],
+  );
+  const showError = useCallback((text: string) => setNotice({ kind: "error", text }), []);
   const canSearchByMeaning = (ai?.understood ?? 0) > 0;
 
   return (
@@ -766,6 +777,15 @@ function App() {
             title="Your topics as a map: similar topics sit close together"
           >
             Map
+          </button>
+          <button
+            className={view === "folders" ? "on" : ""}
+            onClick={() => setView("folders")}
+            aria-pressed={view === "folders"}
+            disabled={bookmarks.length === 0}
+            title="Build your own new folder structure by drag and drop"
+          >
+            Folders
           </button>
         </div>
         <button className="secondary compact" onClick={() => startCheck(false)} disabled={busy !== null || checking}>
@@ -871,7 +891,7 @@ function App() {
           </p>
 
           <h2 className="section">Clean up</h2>
-          <button className="secondary" onClick={() => setExportOpen(true)} disabled={busy !== null || bookmarks.length === 0}>
+          <button className="secondary" onClick={() => setExportOpen("general")} disabled={busy !== null || bookmarks.length === 0}>
             Export a cleaned bookmark file…
           </button>
           <p className="muted small hint">
@@ -1000,14 +1020,18 @@ function App() {
           updating={updating !== null}
         />
         <ExportDialog
-          open={exportOpen}
+          open={exportOpen !== false}
+          newFolders={exportOpen === "plan"}
           onClose={() => setExportOpen(false)}
           bookmarks={bookmarks}
           shown={filtered ? visible : null}
-          onDone={(text) => setNotice({ kind: "info", text })}
+          onDone={(text) => {
+            setNotice({ kind: "info", text });
+            setFolderExports((n) => n + 1);
+          }}
           onError={(text) => setNotice({ kind: "error", text })}
         />
-        <main className={`main ${view === "map" && bookmarks.length > 0 ? "map-mode" : ""}`}>
+        <main className={`main ${view !== "list" && bookmarks.length > 0 ? "map-mode" : ""}`}>
           {notice && (
             <div className={`notice ${notice.kind}`} role="status">
               <span>{notice.text}</span>
@@ -1125,7 +1149,20 @@ function App() {
                 </div>
               </div>
 
-              {view === "map" ? (
+              {view === "folders" ? (
+                <FoldersView
+                  bookmarks={bookmarks}
+                  highlight={highlight}
+                  canPropose={topicIndex.size > 0}
+                  switchedOff={sources.filter((s) => !s.enabled && s.bookmarkCount > 0).map((s) => sourceName(s, sources))}
+                  placesOf={placesOf}
+                  nameOfSource={nameOfSource}
+                  onOpen={openLink}
+                  onExport={() => setExportOpen("plan")}
+                  onError={showError}
+                  exports={folderExports}
+                />
+              ) : view === "map" ? (
                 mapData && mapData.topics.length > 0 ? (
                   <MapView
                     data={mapData}

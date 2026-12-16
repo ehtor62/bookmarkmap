@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, BookmarkItem, ExportArrange } from "./api";
+import { todayText } from "./folders";
 import { formatNumber } from "./format";
 import { matchesHealth } from "./health";
 
 interface ExportDialogProps {
   open: boolean;
+  /** Opened to export the user's new folders. */
+  newFolders: boolean;
   onClose: () => void;
   bookmarks: BookmarkItem[];
   /** What the list shows now, if a search or filter is on; null otherwise. */
@@ -15,22 +18,29 @@ interface ExportDialogProps {
 }
 
 /** Options for a cleaned bookmark file, which the user imports into a browser. */
-export function ExportDialog({ open, onClose, bookmarks, shown, onDone, onError }: ExportDialogProps) {
+export function ExportDialog({ open, newFolders, onClose, bookmarks, shown, onDone, onError }: ExportDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [onlyShown, setOnlyShown] = useState(false);
   const [arrange, setArrange] = useState<ExportArrange>("folders");
   const [leaveOutBroken, setLeaveOutBroken] = useState(true);
   const [useNewAddresses, setUseNewAddresses] = useState(true);
   const [busy, setBusy] = useState(false);
+  /** The user has made new folders (in the Folders view). */
+  const [hasPlan, setHasPlan] = useState(false);
+  const [root, setRoot] = useState("BookmarkMap");
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
-      setOnlyShown(shown !== null);
+      // The new folders are meant to replace the old ones, so all by default.
+      setOnlyShown(shown !== null && !newFolders);
+      setArrange((a) => (newFolders ? "plan" : a === "plan" ? "folders" : a));
       d.showModal();
+      api.folderPlan().then((p) => setHasPlan(p.folders.length > 0)).catch(() => setHasPlan(false));
+      api.folderImportStatus(todayText()).then((s) => setRoot(s.nextRoot)).catch(() => {});
     } else if (!open && d.open) d.close();
-  }, [open, shown]);
+  }, [open, newFolders, shown]);
 
   const chosen = onlyShown && shown ? shown : bookmarks;
   const counts = useMemo(
@@ -43,7 +53,7 @@ export function ExportDialog({ open, onClose, bookmarks, shown, onDone, onError 
   const total = chosen.length - (leaveOutBroken ? counts.broken : 0);
 
   const run = async () => {
-    const date = new Date().toISOString().slice(0, 10);
+    const date = todayText();
     const path = await save({
       title: "Save the cleaned bookmark file",
       defaultPath: `bookmarks-${date}.html`,
@@ -57,13 +67,17 @@ export function ExportDialog({ open, onClose, bookmarks, shown, onDone, onError 
         leaveOutBroken,
         useNewAddresses,
         ids: onlyShown && shown ? shown.map((b) => b.id) : null,
+        root: arrange === "plan" ? root : null,
       });
       onClose();
       onDone(
         `Saved ${formatNumber(r.exported)} bookmarks to ${path}` +
           (r.leftOutBroken > 0 ? `, without ${formatNumber(r.leftOutBroken)} broken links` : "") +
           (r.newAddresses > 0 ? `, ${formatNumber(r.newAddresses)} with their new address` : "") +
-          ". Import it in your browser's bookmark manager (in Chrome and Edge: Bookmarks › Import; in Firefox: Bookmarks › Manage bookmarks › Import and Backup). Your browsers' bookmarks are not changed.",
+          ". Import it in your browser's bookmark manager (in Chrome, Edge and Brave: Bookmarks › Import; in Firefox: Bookmarks › Manage bookmarks › Import and Backup). " +
+          (arrange === "plan"
+            ? `It adds one folder, “${root.trim() || "BookmarkMap"}”, and leaves your old folders as they are. Afterwards, Folders shows here whether everything arrived.`
+            : "Your browsers' bookmarks are not changed."),
       );
     } catch (e) {
       onError(String(e));
@@ -77,7 +91,7 @@ export function ExportDialog({ open, onClose, bookmarks, shown, onDone, onError 
       <h2 id="export-title">Export a cleaned bookmark file</h2>
       <p className="muted small">
         BookmarkMap never changes your browsers' bookmarks. This saves a bookmark file you can import into any
-        browser, for example into a new, empty profile.
+        browser{newFolders ? ", where it adds one new folder next to your old ones" : ", for example into a new, empty profile"}.
       </p>
       {shown && (
         <fieldset>
@@ -108,6 +122,21 @@ export function ExportDialog({ open, onClose, bookmarks, shown, onDone, onError 
             <span className="muted small"> A folder per theme, with a folder per topic inside</span>
           </span>
         </label>
+        {(hasPlan || newFolders) && (
+          <label className="setting">
+            <input type="radio" checked={arrange === "plan"} onChange={() => setArrange("plan")} />
+            <span>
+              Your new folders
+              <span className="muted small"> As you arranged them in the Folders view, inside one main folder</span>
+            </span>
+          </label>
+        )}
+        {arrange === "plan" && (
+          <label className="setting setting-inline export-root">
+            <span>Name of the main folder</span>
+            <input type="text" value={root} maxLength={100} onChange={(e) => setRoot(e.currentTarget.value)} />
+          </label>
+        )}
       </fieldset>
       <fieldset>
         <legend>Clean up</legend>

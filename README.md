@@ -24,6 +24,8 @@ Milestone **M10** (auto-updates) is done. BookmarkMap looks for new versions on 
 
 Milestone **M12** (start with Windows) is done. If you switch it on in Settings, BookmarkMap starts when you sign in to Windows, without a window: just its icon in the notification area. Switch it off there or in Windows' own settings (Apps › Startup).
 
+Milestone **M14** (new folders) is done. In the **Folders** view the AI proposes a new folder structure with your bookmarks already in it, and you put it right over time by drag and drop. **Export for my browser** saves it as a file with one main folder. Import that into your browser and it appears next to your old folders; BookmarkMap then shows whether everything arrived, so you know when you can delete the old ones yourself.
+
 Milestones M7 and M11 were a browser extension, which has been removed again: BookmarkMap reads the bookmarks of all browsers by itself.
 
 ## Tech
@@ -86,6 +88,7 @@ src-tauri/src/       backend (Rust)
   export.rs          writing a cleaned bookmark file
   library.rs         scanning: keeps the database in step with the sources
   normalize.rs       URL keys used to merge duplicate bookmarks
+  plan.rs            the user's own new folders: proposal, changes, undo, import check
   old_extension.rs   clearing up after the browser extension of version 0.1.0
   watch.rs           noticing changes to the browsers' bookmark files
   tray.rs            the icon in the notification area (keep running when closed)

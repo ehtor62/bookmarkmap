@@ -177,6 +177,22 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE link_checks ADD COLUMN broke_at INTEGER;
     "#,
+    // v13: the user's own new folder structure (see plan.rs). A bookmark
+    // without a row was never sorted; one with no folder was taken out of it.
+    r#"
+    CREATE TABLE plan_folders (
+        id        INTEGER PRIMARY KEY,
+        parent_id INTEGER REFERENCES plan_folders(id) ON DELETE CASCADE,  -- null: top level
+        name      TEXT    NOT NULL
+    );
+    CREATE TABLE plan_items (
+        bookmark_id INTEGER PRIMARY KEY REFERENCES bookmarks(id) ON DELETE CASCADE,
+        folder_id   INTEGER REFERENCES plan_folders(id) ON DELETE SET NULL,
+        confirmed   INTEGER NOT NULL,  -- 1: put there by the user, 0: proposed by the AI
+        placed_at   INTEGER NOT NULL   -- unix ms
+    );
+    CREATE INDEX idx_plan_items_folder ON plan_items(folder_id);
+    "#,
 ];
 
 /// The schema version this build of the app expects.

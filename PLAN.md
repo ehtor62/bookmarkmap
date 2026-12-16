@@ -6,7 +6,7 @@ BookmarkMap is a desktop app that scans all of a user's browser bookmarks, check
 
 1. **Read-only.** The app never changes the user's browser bookmarks. Cleanups are offered as an exported bookmark file the user can import.
 2. **Local and private.** All AI runs on the user's machine. Bookmarks, page text and results stay in a local database. The only network traffic is visiting the bookmarked sites themselves to check them, plus a request to wikipedia.org or cloudflare.com to tell "this link is dead" apart from "this computer is offline" (no bookmark data is sent). The archive.org lookup for dead links is an opt-in setting, because it sends those URLs to archive.org. The AI model is downloaded once from Hugging Face, only after the user clicks to download it.
-3. **Folders don't matter.** Users keep saving bookmarks wherever they like, and folder names are often wrong. Topics come from what the pages are about only: folder names are not used at all, neither for the AI nor for names.
+3. **Old folders don't matter.** Users keep saving bookmarks wherever they like, and folder names are often wrong. Topics come from what the pages are about only: folder names are not used at all, neither for the AI nor for names. A user who wants good folders builds new ones here (see "New folders").
 4. **Cross-platform from day one.** Windows 11 first, but nothing in the design is tied to Windows.
 
 ## Technology
@@ -97,6 +97,17 @@ A file watcher notices changes to the browsers' bookmark files while the app run
 - Done (M13): bookmarks saved while BookmarkMap was closed. Five seconds after a start (and when watching is switched on) the app reads all switched-on browser profiles once, including profiles that are new on the computer; about half a second for 8,500 entries in five browsers. Not before the user's first scan, and not with watching switched off.
 - Bookmarks that arrive while the AI or the grouping is busy are taken up in a short run right after it.
 
+## New folders
+
+- Done (M14): a **Folders** view where the user builds a new folder structure, meant to replace the old one in the browser in the end. The AI proposes it (a folder per theme, with a folder per topic inside) with the bookmarks already placed; topics with fewer than three bookmarks go into the theme's folder, and bookmarks of switched-off browsers are not part of it. The user corrects it by drag and drop, over weeks if they like.
+- The plan is stored on its own (`plan_folders`, `plan_items`). Grouping topics again never changes it.
+- A placement is either the AI's proposal or checked by the user (moved by hand, or "✓ Right"). The view counts what is checked.
+- New bookmarks are "Not sorted yet" and get a suggestion from the 8 most similar sorted bookmarks, which vote for their folder (closer ones count more). From 60% of the votes it is a clear one, below 30% there is none. On a real library of 6,380 bookmarks, 433 of 445 clear ones were right (with 972 bookmarks: 304 of 335). Nothing is filed without the user.
+- Removing a folder moves what is in it up one level. The last 30 changes can be undone until the app closes.
+- Export puts everything into one main folder ("BookmarkMap"), so an import adds one branch next to the old folders. The app never changes or deletes browser bookmarks (principle 1): the user imports the file and deletes the old folders.
+- After the import the app finds the main folder in the browser and says per browser what is in it, what is missing and which broken links were left out, so the user knows when the old folders can go.
+- Bookmarks saved straight into one of the new folders in the browser are sorted there in the app too. Moving a bookmark between folders in the browser afterwards is not taken over.
+
 ## Settings, export and installer
 
 - Done (M6): a settings screen (gear in the top bar) for watching the browsers, how often links are checked again (7, 30, 90 days or a year), the archive.org lookup, and where the data is stored (with "Show in folder").
@@ -166,12 +177,16 @@ On iOS and Android, an app **cannot read other apps' bookmarks** because the ope
 - [x] M9 Background rechecks: due links are checked a few at a time while the app runs; links that stopped working are reported
 - [x] M12 Start with Windows (optional): quietly, as an icon in the notification area
 - [x] M13 Catch up at start: bookmarks saved while the app was closed are noticed without a scan
+- [x] M14 New folders: proposed by the AI, corrected by drag and drop, exported as one branch for the browser
 
 ### Phase 3: Everywhere
 - macOS (with Safari) and Linux builds
 - Desktop-to-mobile sync, iOS and Android apps with the Share sheet
 
 ### Before a public release
+
+Decided in December 2026: BookmarkMap stays for personal use, so the open points here are not planned.
+
 - Windows code-signing certificate, so users don't see SmartScreen warnings
 - [x] M10 Auto-updates: installed copies find new versions on GitHub Releases and install them when the user says so
 - Choose a license and decide whether the project is open source

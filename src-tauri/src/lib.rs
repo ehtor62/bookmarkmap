@@ -5,6 +5,7 @@ mod library;
 mod linkcheck;
 mod normalize;
 mod old_extension;
+mod plan;
 mod sources;
 mod topics;
 mod tray;
@@ -199,6 +200,47 @@ fn export_bookmarks(db: State<'_, Db>, path: PathBuf, options: export::ExportOpt
     with_db(&db, |conn| export::export(conn, &path, &options))
 }
 
+/// The user's new folders and which bookmarks are in them.
+#[tauri::command(async)]
+fn folder_plan(db: State<'_, Db>, undo: State<'_, plan::UndoState>) -> Result<plan::Plan, String> {
+    with_db(&db, |conn| {
+        plan::adopt(conn, now_ms())?;
+        plan::read(conn, &undo)
+    })
+}
+
+#[tauri::command(async)]
+fn change_folder_plan(db: State<'_, Db>, undo: State<'_, plan::UndoState>, change: plan::Change) -> Result<plan::Plan, String> {
+    with_db(&db, |conn| {
+        plan::apply(conn, &undo, &change, now_ms())?;
+        plan::read(conn, &undo)
+    })
+}
+
+#[tauri::command(async)]
+fn undo_folder_plan(db: State<'_, Db>, undo: State<'_, plan::UndoState>) -> Result<plan::Plan, String> {
+    with_db(&db, |conn| {
+        plan::take_back(conn, &undo)?;
+        plan::read(conn, &undo)
+    })
+}
+
+/// A folder for each bookmark that is in none, from similar bookmarks.
+#[tauri::command(async)]
+fn folder_suggestions(db: State<'_, Db>) -> Result<Vec<plan::Suggestion>, String> {
+    // Comparing takes a moment: the database is only locked to read.
+    let (vectors, items) = with_db(&db, |conn| -> rusqlite::Result<_> {
+        Ok((understand::store::vectors(conn, understand::model::MODEL_ID)?, plan::items(conn)?))
+    })?;
+    Ok(plan::suggest(&vectors, &items))
+}
+
+/// Whether the new folders have arrived in a browser. `today`: YYYY-MM-DD.
+#[tauri::command(async)]
+fn folder_import_status(db: State<'_, Db>, today: String) -> Result<plan::ImportStatus, String> {
+    with_db(&db, |conn| plan::import_status(conn, &today))
+}
+
 #[tauri::command(async)]
 fn get_settings(db: State<'_, Db>) -> Result<Settings, String> {
     with_db(&db, |conn| library::settings(conn))
@@ -371,6 +413,7 @@ pub fn run() {
             app.manage(UnderstandState::new(understand::model::dir(&data_dir)));
             app.manage(writer::WriterState::new(writer::model::dir(&data_dir)));
             app.manage(TopicsState::default());
+            app.manage(plan::UndoState::default());
             app.manage(linkcheck::background::BackgroundState::default());
             app.manage(tray::TrayState::default());
             app.manage(update::UpdateState::default());
@@ -435,6 +478,11 @@ pub fn run() {
             found_update,
             install_update,
             export_bookmarks,
+            folder_plan,
+            change_folder_plan,
+            undo_folder_plan,
+            folder_suggestions,
+            folder_import_status,
             start_link_check,
             cancel_link_check,
             link_check_running,
