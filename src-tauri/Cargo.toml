@@ -1,6 +1,6 @@
 [package]
 name = "bookmarkmap"
-version = "0.1.3"
+version = "0.1.4"
 description = "BookmarkMap: see all your bookmarks as a map of topics"
 authors = ["BookmarkMap contributors"]
 edition = "2024"
