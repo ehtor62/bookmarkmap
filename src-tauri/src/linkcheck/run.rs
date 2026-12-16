@@ -36,8 +36,13 @@ pub struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, result: &CheckResult) {
+    /// `corrected`: the user said this link works, so it counts as working.
+    fn add(&mut self, result: &CheckResult, corrected: bool) {
         self.done += 1;
+        if corrected {
+            self.ok += 1;
+            return;
+        }
         match result.status {
             LinkStatus::Ok => self.ok += 1,
             LinkStatus::Redirected => self.redirected += 1,
@@ -135,8 +140,8 @@ pub async fn run(
         let Ok((id, outcome)) = joined else { continue }; // aborted task
         match outcome {
             Ok(result) => {
-                save(&app, id, &result);
-                tally.add(&result);
+                let corrected = save(&app, id, &result);
+                tally.add(&result, corrected);
                 if last_progress.elapsed() > Duration::from_millis(250) {
                     let _ = app.emit(PROGRESS_EVENT, &tally);
                     last_progress = Instant::now();
@@ -157,12 +162,14 @@ pub async fn run(
     }
 }
 
-fn save(app: &AppHandle, id: i64, result: &CheckResult) {
+/// Saves a result. Returns whether the user's "this link works" overrules it.
+fn save(app: &AppHandle, id: i64, result: &CheckResult) -> bool {
     let db = app.state::<Db>();
     let conn = db.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Err(e) = library::store_check(&conn, id, result, crate::now_ms()) {
+    library::store_check(&conn, id, result, crate::now_ms()).unwrap_or_else(|e| {
         eprintln!("could not save link check for bookmark {id}: {e}");
-    }
+        false
+    })
 }
 
 #[cfg(test)]

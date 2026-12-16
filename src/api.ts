@@ -48,6 +48,8 @@ export interface Health {
   checkedAt: number;
   /** When it stopped working, if it worked at an earlier check. */
   brokeAt: number | null;
+  /** What the latest check found, where the user's "this link works" overrules it. */
+  foundStatus: LinkStatus | null;
 }
 
 export interface BookmarkItem {
@@ -426,6 +428,8 @@ export const api = {
   /** Returns how many links will be checked. */
   startLinkCheck: (recheckAll: boolean) => invoke<number>("start_link_check", { recheckAll }),
   cancelLinkCheck: () => invoke<void>("cancel_link_check"),
+  /** Says a link works although checks call it broken, or takes that back. */
+  setLinkWorks: (bookmarkId: number, works: boolean) => invoke<void>("set_link_works", { bookmarkId, works }),
   linkCheckRunning: () => invoke<boolean>("link_check_running"),
   understandingStatus: () => invoke<UnderstandStatus>("understanding_status"),
   writerStatus: () => invoke<WriterStatus>("writer_status"),

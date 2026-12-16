@@ -124,6 +124,12 @@ fn set_recheck_days(db: State<'_, Db>, days: i64) -> Result<(), String> {
     with_db(&db, |conn| library::set_recheck_days(conn, days))
 }
 
+/// The user says a link works although checks call it broken, or takes it back.
+#[tauri::command(async)]
+fn set_link_works(db: State<'_, Db>, bookmark_id: i64, works: bool) -> Result<(), String> {
+    with_db(&db, |conn| library::set_link_works(conn, bookmark_id, works))
+}
+
 #[tauri::command(async)]
 fn set_background_checks(db: State<'_, Db>, enabled: bool) -> Result<(), String> {
     with_db(&db, |conn| library::set_background_checks(conn, enabled))
@@ -486,6 +492,7 @@ pub fn run() {
             start_link_check,
             cancel_link_check,
             link_check_running,
+            set_link_works,
             understanding_status,
             start_understanding,
             cancel_understanding,

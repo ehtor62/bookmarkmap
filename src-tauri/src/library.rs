@@ -114,6 +114,9 @@ pub struct Health {
     pub checked_at: i64,
     /// When it stopped working, if it worked at an earlier check.
     pub broke_at: Option<i64>,
+    /// What the latest check found, where the user's "this link works"
+    /// overrules it. `status` is then "ok".
+    pub found_status: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -345,7 +348,7 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
         "SELECT b.id, b.url, COALESCE(b.title, ''), b.added_at, b.first_seen_at,
                 c.status, c.http_status, c.final_url, c.reason, c.rescued_url, c.archive_url, c.checked_at,
                 COALESCE(NULLIF(p.description, ''), NULLIF(substr(p.text, 1, 400), '')),
-                t.topic_id, c.broke_at
+                t.topic_id, c.broke_at, c.found_status
          FROM bookmarks b
          LEFT JOIN link_checks c ON c.bookmark_id = b.id
          LEFT JOIN pages p ON p.bookmark_id = b.id
@@ -356,19 +359,27 @@ pub fn list_bookmarks(conn: &Connection) -> Result<Vec<BookmarkItem>> {
         let id: i64 = r.get(0)?;
         let url: String = r.get(1)?;
         let health = match r.get::<_, Option<String>>(5)? {
-            Some(status) => Some(Health {
-                status,
-                http_status: r.get(6)?,
-                final_url: r.get(7)?,
-                reason: r.get(8)?,
-                rescue_is_home: r
-                    .get::<_, Option<String>>(9)?
-                    .is_some_and(|u| crate::linkcheck::classify::is_home_page(&u)),
-                rescued_url: r.get(9)?,
-                archive_url: r.get(10)?,
-                checked_at: r.get(11)?,
-                broke_at: r.get(14)?,
-            }),
+            Some(status) => {
+                // A correction only shows while the checks disagree with it.
+                let found_status = r
+                    .get::<_, Option<String>>(15)?
+                    .filter(|found| !matches!(found.as_str(), "ok" | "redirected"));
+                // A link that works needs no replacement.
+                let corrected = found_status.is_some();
+                let rescued_url = r.get::<_, Option<String>>(9)?.filter(|_| !corrected);
+                Some(Health {
+                    status,
+                    http_status: r.get(6)?,
+                    final_url: r.get(7)?,
+                    reason: r.get(8)?,
+                    rescue_is_home: rescued_url.as_deref().is_some_and(crate::linkcheck::classify::is_home_page),
+                    rescued_url,
+                    archive_url: r.get::<_, Option<String>>(10)?.filter(|_| !corrected),
+                    checked_at: r.get(11)?,
+                    broke_at: r.get::<_, Option<i64>>(14)?.filter(|_| !corrected),
+                    found_status,
+                })
+            }
             None => None,
         };
         Ok(BookmarkItem {
@@ -410,7 +421,7 @@ const DUE_FROM: &str = "FROM bookmarks b LEFT JOIN link_checks c ON c.bookmark_i
      WHERE b.removed_at IS NULL
        AND (b.url LIKE 'http://%' OR b.url LIKE 'https://%')
        AND (?1 OR c.checked_at IS NULL OR c.checked_at < ?2
-            OR (c.status IN ('ok', 'redirected')
+            OR (COALESCE(c.found_status, c.status) IN ('ok', 'redirected')
                 AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.bookmark_id = b.id)))";
 
 fn due_before(conn: &Connection, now: i64) -> Result<i64> {
@@ -421,7 +432,7 @@ fn due_before(conn: &Connection, now: i64) -> Result<i64> {
 /// AI can read them soon), then those checked longest ago.
 pub fn links_due(conn: &Connection, now: i64, limit: usize) -> Result<Vec<DueLink>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT b.id, b.url, COALESCE(c.status IN ({WORKING}), 0) {DUE_FROM}
+        "SELECT b.id, b.url, COALESCE(COALESCE(c.found_status, c.status) IN ({WORKING}), 0) {DUE_FROM}
          ORDER BY c.checked_at IS NOT NULL, c.checked_at, b.id LIMIT ?3"
     ))?;
     let rows = stmt.query_map(params![false, due_before(conn, now)?, limit as i64], |r| {
@@ -464,7 +475,7 @@ pub fn newly_broken(conn: &Connection) -> Result<usize> {
         .unwrap_or(0);
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM link_checks c JOIN bookmarks b ON b.id = c.bookmark_id
-         WHERE b.removed_at IS NULL AND c.broke_at > ?1",
+         WHERE b.removed_at IS NULL AND c.broke_at > ?1 AND c.found_status IS NULL",
         [seen],
         |r| r.get(0),
     )?;
@@ -475,13 +486,34 @@ pub fn mark_broken_seen(conn: &Connection, now: i64) -> Result<()> {
     set_setting(conn, SETTING_BROKEN_SEEN_AT, &now.to_string())
 }
 
-pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, now: i64) -> Result<()> {
+/// Records that the user says a link works although checks call it broken, or
+/// takes that back. Later checks keep the correction (see [`store_check`]).
+pub fn set_link_works(conn: &Connection, bookmark_id: i64, works: bool) -> Result<()> {
+    let sql = if works {
+        "UPDATE link_checks SET found_status = status, status = 'ok'
+         WHERE bookmark_id = ?1 AND found_status IS NULL AND status IN ('dead', 'soft_dead', 'parked')"
+    } else {
+        "UPDATE link_checks SET status = found_status, found_status = NULL
+         WHERE bookmark_id = ?1 AND found_status IS NOT NULL"
+    };
+    conn.execute(sql, [bookmark_id])?;
+    Ok(())
+}
+
+/// Saves a check. Returns whether the link counts as working only because the
+/// user said so.
+pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, now: i64) -> Result<bool> {
     conn.execute(
         "INSERT INTO link_checks
              (bookmark_id, status, http_status, final_url, reason, rescued_url, archive_url, checked_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(bookmark_id) DO UPDATE SET
-             status = excluded.status, http_status = excluded.http_status,
+             -- the user's correction stands, whatever the check found
+             status = CASE WHEN link_checks.found_status IS NOT NULL
+                                AND excluded.status NOT IN ('ok', 'redirected') THEN 'ok'
+                           ELSE excluded.status END,
+             found_status = CASE WHEN link_checks.found_status IS NOT NULL THEN excluded.status END,
+             http_status = excluded.http_status,
              final_url = excluded.final_url, reason = excluded.reason,
              rescued_url = excluded.rescued_url,
              -- keep an archive copy found earlier if this check didn't look one up
@@ -491,6 +523,7 @@ pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, no
              broke_at = CASE
                  WHEN excluded.status IN ('ok', 'redirected') THEN NULL
                  WHEN excluded.status IN ('dead', 'soft_dead', 'parked')
+                      AND link_checks.found_status IS NULL
                       AND link_checks.status IN ('ok', 'redirected') THEN excluded.checked_at
                  ELSE link_checks.broke_at END,
              checked_at = excluded.checked_at",
@@ -520,7 +553,11 @@ pub fn store_check(conn: &Connection, bookmark_id: i64, result: &CheckResult, no
             params![bookmark_id, page.lang, page.title, page.description, page.text, now],
         )?;
     }
-    Ok(())
+    Ok(conn.query_row(
+        "SELECT COALESCE(found_status NOT IN ('ok', 'redirected'), 0) FROM link_checks WHERE bookmark_id = ?1",
+        [bookmark_id],
+        |r| r.get(0),
+    )?)
 }
 
 fn setting(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -973,6 +1010,62 @@ mod tests {
         store_check(&conn, ids[0], &result(LinkStatus::Redirected, None), 900).unwrap();
         assert_eq!(broke_at(&conn, ids[0]), None);
         assert_eq!(web_link(&conn, ids[0]).unwrap().as_deref(), Some("https://a.example/"));
+    }
+
+    #[test]
+    fn the_user_can_say_that_a_link_works() {
+        let (_d, mut conn) = setup();
+        store(&mut conn, 1, &[bm("https://shop.example/password", "Shop", "", None)], 10);
+        let id = links_to_check(&conn, false, 100).unwrap()[0].0;
+        let health = |conn: &Connection| list_bookmarks(conn).unwrap().remove(0).health.unwrap();
+        let gone = || result(LinkStatus::SoftDead, Some("https://web.archive.org/x"));
+
+        // Worked, then broke: the user corrects it.
+        store_check(&conn, id, &result(LinkStatus::Ok, None), 100).unwrap();
+        assert!(!store_check(&conn, id, &gone(), 200).unwrap());
+        assert_eq!(newly_broken(&conn).unwrap(), 1);
+        set_link_works(&conn, id, true).unwrap();
+        set_link_works(&conn, id, true).unwrap(); // twice changes nothing
+        let h = health(&conn);
+        assert_eq!((h.status.as_str(), h.found_status.as_deref()), ("ok", Some("soft_dead")));
+        assert_eq!((h.broke_at, h.archive_url), (None, None));
+        assert_eq!(newly_broken(&conn).unwrap(), 0);
+        assert!(links_to_check(&conn, false, 201).unwrap().is_empty(), "not due just because no page was read");
+        assert!(!links_due(&conn, 200 + RECHECK_AFTER_MS + 1, 10).unwrap()[0].was_working, "no second look needed");
+
+        // Later checks don't overrule it, whatever they find.
+        for status in [LinkStatus::SoftDead, LinkStatus::Dead, LinkStatus::Unknown] {
+            assert!(store_check(&conn, id, &result(status, None), 300).unwrap());
+            let h = health(&conn);
+            assert_eq!((h.status.as_str(), h.found_status.as_deref()), ("ok", Some(status.as_str())));
+        }
+        assert_eq!(newly_broken(&conn).unwrap(), 0);
+
+        // Taken back: the latest check counts again.
+        store_check(&conn, id, &gone(), 400).unwrap();
+        set_link_works(&conn, id, false).unwrap();
+        let h = health(&conn);
+        assert_eq!((h.status.as_str(), h.found_status, h.broke_at), ("soft_dead", None, Some(200)));
+
+        // Once a check agrees, its own result shows; the correction stays for later.
+        set_link_works(&conn, id, true).unwrap();
+        assert!(!store_check(&conn, id, &result(LinkStatus::Redirected, None), 500).unwrap());
+        let h = health(&conn);
+        assert_eq!((h.status.as_str(), h.found_status), ("redirected", None));
+        assert!(store_check(&conn, id, &gone(), 600).unwrap());
+        assert_eq!((health(&conn).status.as_str(), newly_broken(&conn).unwrap()), ("ok", 0));
+    }
+
+    #[test]
+    fn only_broken_links_can_be_corrected() {
+        let (_d, mut conn) = setup();
+        store(&mut conn, 1, &[bm("https://a.example/", "A", "", None)], 10);
+        let id = links_to_check(&conn, false, 100).unwrap()[0].0;
+        set_link_works(&conn, id, true).unwrap(); // never checked
+        assert!(list_bookmarks(&conn).unwrap()[0].health.is_none());
+        store_check(&conn, id, &result(LinkStatus::Unknown, None), 100).unwrap();
+        set_link_works(&conn, id, true).unwrap();
+        assert_eq!(list_bookmarks(&conn).unwrap()[0].health.as_ref().unwrap().status, "unknown");
     }
 
     #[test]

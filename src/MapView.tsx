@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, BookmarkItem, MapData, MapPoint, MapTopic } from "./api";
 import { ageRatio, formatAge, formatDate, formatNumber, yearOf } from "./format";
-import { matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
+import { healthReason, isGone, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 
 interface MapViewProps {
   data: MapData;
@@ -9,6 +9,7 @@ interface MapViewProps {
   /** Bookmarks that match the current search or filter; null when nothing is filtered. */
   highlight: Set<number> | null;
   onOpen: (url: string) => void;
+  onSetWorks: (b: BookmarkItem, works: boolean) => void;
   /** Shows a topic's bookmarks in the list. */
   onShowTopic: (id: number) => void;
   /** Where a bookmark is saved: "Chrome: Bookmarks bar › Recipes", one per place. */
@@ -68,6 +69,7 @@ export function MapView({
   bookmarks,
   highlight,
   onOpen,
+  onSetWorks,
   onShowTopic,
   placesOf,
   now,
@@ -210,13 +212,29 @@ export function MapView({
     return () => observer.disconnect();
   }, []);
 
-  // A new grouping, or the first look: show the whole map.
+  // A new grouping: nothing is selected any more.
   useEffect(() => {
-    fit();
     setSelected(null);
     setPicked(null);
     setHover(null);
-  }, [data, fit]);
+  }, [data]);
+
+  // A new grouping, or the first look: show the whole map. When only the space
+  // changes (a message above the map, a resized window), a map that was zoomed
+  // or moved stays as it is, around the same middle.
+  const fitted = useRef<{ data: MapData; w: number; h: number; tx: number; ty: number; k: number } | null>(null);
+  useEffect(() => {
+    if (size.w === 0 || size.h === 0) return;
+    const before = fitted.current;
+    const { k, tx, ty } = view.current;
+    const moved = before !== null && (k !== before.k || tx !== before.tx || ty !== before.ty);
+    fit();
+    const whole = view.current;
+    if (before?.data === data && moved) {
+      view.current = { k, tx: tx + (size.w - before.w) / 2, ty: ty + (size.h - before.h) / 2 };
+    }
+    fitted.current = { data, w: size.w, h: size.h, ...whole };
+  }, [data, size, fit]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -699,6 +717,7 @@ export function MapView({
                 places={placesOf(pickedBookmark)}
                 now={now}
                 onOpen={onOpen}
+                onSetWorks={onSetWorks}
                 writerInstalled={writerInstalled}
               />
               </>
@@ -768,12 +787,14 @@ function BookmarkDetails({
   places,
   now,
   onOpen,
+  onSetWorks,
   writerInstalled,
 }: {
   bookmark: BookmarkItem;
   places: string[];
   now: number;
   onOpen: (url: string) => void;
+  onSetWorks: (b: BookmarkItem, works: boolean) => void;
   writerInstalled: boolean;
 }) {
   const h = b.health;
@@ -820,7 +841,7 @@ function BookmarkDetails({
           {h ? (
             <>
               <span className={`health ${STATUS_TONE[h.status]}`}>{STATUS_LABEL[h.status]}</span>
-              {h.reason && <span className="muted"> {h.reason}</span>}
+              {(h.reason || h.foundStatus !== null) && <span className="muted"> {healthReason(h)}</span>}
               {h.brokeAt !== null && (
                 <span className="muted" title={formatDate(h.brokeAt)}>
                   {" "}
@@ -842,6 +863,20 @@ function BookmarkDetails({
                 {h.archiveUrl && (
                   <button className="link" title={h.archiveUrl} onClick={() => onOpen(h.archiveUrl!)}>
                     Archived copy
+                  </button>
+                )}
+                {isGone(h.status) && (
+                  <button
+                    className="link"
+                    title="Counts this link as working from now on, whatever later checks say"
+                    onClick={() => onSetWorks(b, true)}
+                  >
+                    This link works
+                  </button>
+                )}
+                {h.foundStatus !== null && (
+                  <button className="link" onClick={() => onSetWorks(b, false)}>
+                    Undo “this link works”
                   </button>
                 )}
               </span>

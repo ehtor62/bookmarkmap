@@ -153,12 +153,22 @@ fn classify_page(a: &Answer) -> Verdict {
         return verdict(LinkStatus::Ok, SIGN_IN);
     }
     if path_depth(a.original_url) > 0 && path_depth(a.final_url) == 0 {
+        if is_opened_shop(a) {
+            return verdict(LinkStatus::Ok, "Leads to the shop's home page: the shop has opened since you saved it.");
+        }
         return verdict(
             LinkStatus::SoftDead,
             "Sends you to the website's home page: the page was probably removed.",
         );
     }
     verdict(LinkStatus::Redirected, "The page moved to a new address.")
+}
+
+/// Shopify shops show `/password` ("opening soon") until they open; after that
+/// it sends you to the home page, which is what the link was for.
+fn is_opened_shop(a: &Answer) -> bool {
+    Url::parse(a.original_url).is_ok_and(|u| u.path().trim_end_matches('/') == "/password")
+        && a.body_head.contains("cdn.shopify.com")
 }
 
 const LANGUAGES: &[&str] = &[
@@ -495,6 +505,15 @@ mod tests {
             LinkStatus::Redirected,
             "'go' is not a language"
         );
+    }
+
+    #[test]
+    fn opened_shopify_shops() {
+        let (link, home) = ("https://shop.example/password", "https://shop.example/");
+        let shop = r#"<link rel="preconnect" href="https://cdn.shopify.com"><title>Shop</title>"#;
+        assert_eq!(answer(link, home, 200, shop), LinkStatus::Ok);
+        assert_eq!(answer(link, home, 200, "<title>Shop</title>"), LinkStatus::SoftDead, "not a Shopify shop");
+        assert_eq!(answer("https://shop.example/products/x", home, 200, shop), LinkStatus::SoftDead);
     }
 
     #[test]

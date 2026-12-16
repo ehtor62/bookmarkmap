@@ -193,6 +193,12 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX idx_plan_items_folder ON plan_items(folder_id);
     "#,
+    // v14: set when the user says a link works although checks call it broken:
+    // what the latest check found. `status` is then 'ok', so everything that
+    // reads it follows the user. Null: no correction.
+    r#"
+    ALTER TABLE link_checks ADD COLUMN found_status TEXT;
+    "#,
 ];
 
 /// The schema version this build of the app expects.

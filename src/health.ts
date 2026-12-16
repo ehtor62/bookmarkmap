@@ -43,6 +43,14 @@ export const STATUS_LABEL: Record<LinkStatus, string> = {
   unknown: "Couldn't check",
 };
 
+export const isGone = (status: LinkStatus) => status === "dead" || status === "soft_dead" || status === "parked";
+
+/** Why a link has its label, in words. */
+export function healthReason(h: Health): string {
+  if (h.foundStatus === null) return h.reason ?? STATUS_LABEL[h.status];
+  return `You said this link works. The last check found: ${STATUS_LABEL[h.foundStatus]}. ${h.reason ?? ""}`.trim();
+}
+
 /** CSS class for the badge colour. */
 export const STATUS_TONE: Record<LinkStatus, string> = {
   ok: "good",

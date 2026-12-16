@@ -6,7 +6,6 @@ import {
   BookmarkItem,
   CheckFinished,
   CheckTally,
-  LinkStatus,
   MapData,
   onCheckFinished,
   onCheckProgress,
@@ -33,7 +32,7 @@ import {
   UnderstandStatus,
 } from "./api";
 import { ageRatio, formatAge, formatBytes, formatDate, formatFolder, formatNumber, yearOf } from "./format";
-import { HEALTH_FILTERS, HealthFilter, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
+import { HEALTH_FILTERS, HealthFilter, healthReason, isGone, matchesHealth, STATUS_LABEL, STATUS_TONE } from "./health";
 import { AGE_FILTERS, AgeFilter, matchesAge } from "./filters";
 import { ExportDialog } from "./ExportDialog";
 import { FoldersView } from "./FoldersView";
@@ -147,8 +146,6 @@ function compare(sort: SortKey) {
 }
 
 const openLink = (url: string) => openUrl(url).catch(() => {});
-
-const isGone = (status: LinkStatus) => status === "dead" || status === "soft_dead" || status === "parked";
 
 /** The website answers, even though this page is gone. */
 const siteStillWorks = (b: BookmarkItem) => !!b.health?.rescuedUrl || b.health?.status === "soft_dead";
@@ -286,6 +283,30 @@ function App() {
         },
         onDismiss: seen,
       });
+    },
+    [refreshBackground],
+  );
+
+  /** The user corrects a check that calls a working link broken, or takes that back. */
+  const setLinkWorks = useCallback(
+    async (b: BookmarkItem, works: boolean) => {
+      try {
+        await api.setLinkWorks(b.id, works);
+        setBookmarks(await api.listBookmarks());
+        refreshBackground().catch(() => {});
+        // The link may leave the filtered list, so undoing is offered here too.
+        setNotice(
+          works
+            ? {
+                kind: "info",
+                text: `“${b.title || b.url}” now counts as working. Later checks won't change that.`,
+                action: { label: "Undo", run: () => setLinkWorks(b, false) },
+              }
+            : null,
+        );
+      } catch (e) {
+        setNotice({ kind: "error", text: String(e) });
+      }
     },
     [refreshBackground],
   );
@@ -1173,6 +1194,7 @@ function App() {
                       setTopicFilter({ kind: "topic", id });
                       setView("list");
                     }}
+                    onSetWorks={setLinkWorks}
                     placesOf={placesOf}
                     now={mapNow}
                     writerInstalled={writer?.modelInstalled ?? false}
@@ -1196,6 +1218,7 @@ function App() {
                     sourceById={sourceById}
                     topicIndex={topicIndex}
                     onTopic={(id) => setTopicFilter({ kind: "topic", id })}
+                    onSetWorks={setLinkWorks}
                     now={now}
                   />
                 ))}
@@ -1243,10 +1266,11 @@ interface RowProps {
   sourceById: Map<number, SourceInfo>;
   topicIndex: TopicIndex;
   onTopic: (topicId: number) => void;
+  onSetWorks: (b: BookmarkItem, works: boolean) => void;
   now: number;
 }
 
-function Row({ bookmark: b, sources, sourceById, topicIndex, onTopic, now }: RowProps) {
+function Row({ bookmark: b, sources, sourceById, topicIndex, onTopic, onSetWorks, now }: RowProps) {
   const topic = b.topicId !== null ? topicIndex.get(b.topicId)?.topic : undefined;
   const first = b.locations[0];
   const firstSource = first ? sourceById.get(first.sourceId) : undefined;
@@ -1302,6 +1326,30 @@ function Row({ bookmark: b, sources, sourceById, topicIndex, onTopic, now }: Row
               </button>
             </>
           )}
+          {h && isGone(h.status) && (
+            <>
+              {" · "}
+              <button
+                className="link"
+                title="Counts this link as working from now on, whatever later checks say"
+                onClick={() => onSetWorks(b, true)}
+              >
+                this link works
+              </button>
+            </>
+          )}
+          {h && h.foundStatus !== null && (
+            <>
+              {" · you said this works "}
+              <button
+                className="link"
+                title={`Shows what the last check found again: ${STATUS_LABEL[h.foundStatus]}`}
+                onClick={() => onSetWorks(b, false)}
+              >
+                undo
+              </button>
+            </>
+          )}
         </span>
         {b.summary && (
           <span className="about" title={b.summary}>
@@ -1334,7 +1382,7 @@ function Row({ bookmark: b, sources, sourceById, topicIndex, onTopic, now }: Row
           <span
             className={`health ${STATUS_TONE[h.status]}`}
             title={
-              `${h.reason ?? STATUS_LABEL[h.status]}` +
+              healthReason(h) +
               (h.brokeAt !== null ? `\nStopped working ${formatDate(h.brokeAt)}` : "") +
               `\nChecked ${formatDate(h.checkedAt)}`
             }
